@@ -32,7 +32,8 @@
           "photosPermission": "Allow Assay to select receipt and UPI images for transaction extraction.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-audio"
     ]
   }
 }

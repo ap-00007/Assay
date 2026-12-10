@@ -30,7 +30,11 @@ export interface FloatingTabBarProps {
     routes: Array<{ key: string; name: string; params?: any }>;
   };
   descriptors: Record<string, { options: any }>;
-  navigation: {
+  emitter?: {
+    emit: (event: any) => any;
+  };
+  navigateToTab?: (routeKey: string) => void;
+  navigation?: {
     emit: (event: any) => any;
     navigate: (name: string, params?: any) => void;
   };
@@ -39,6 +43,8 @@ export interface FloatingTabBarProps {
 export function FloatingTabBar({
   state,
   descriptors,
+  emitter,
+  navigateToTab,
   navigation,
 }: FloatingTabBarProps) {
   const insets = useSafeAreaInsets();
@@ -151,20 +157,25 @@ export function FloatingTabBar({
   };
 
   const handlePress = (route: any, index: number, isFocused: boolean) => {
-    const event = navigation.emit({
+    const eventEmitter = emitter ?? navigation;
+    const event = eventEmitter?.emit({
       type: 'tabPress',
       target: route.key,
       canPreventDefault: true,
     });
 
-    if (!isFocused && !event.defaultPrevented) {
+    if (!isFocused && !event?.defaultPrevented) {
       animateCapsule(index);
-      navigation.navigate(route.name, route.params);
+      if (navigateToTab) {
+        navigateToTab(route.key);
+      } else {
+        navigation?.navigate(route.name, route.params);
+      }
     }
   };
 
   const handleLongPress = (route: any) => {
-    navigation.emit({
+    (emitter ?? navigation)?.emit({
       type: 'tabLongPress',
       target: route.key,
     });
@@ -197,7 +208,7 @@ export function FloatingTabBar({
       case 'transactions':
         return 'Transactions';
       case 'insights':
-        return 'Insights';
+        return 'Plan';
       case 'settings':
         return 'Settings';
       default:
