@@ -33,7 +33,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="insights"
         options={{
-          title: 'Financial Intelligence',
+          title: 'Plan',
         }}
       />
       <Tabs.Screen

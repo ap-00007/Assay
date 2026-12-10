@@ -1,27 +1,75 @@
-import React from 'react';
-import { View, ScrollView, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { QueryClientProvider } from '@tanstack/react-query';
 import Svg, { Path } from 'react-native-svg';
 import { Typography } from '../../components/Typography';
-import { COLORS, FONTS } from '../../constants/theme';
-import { FeatureCard } from '../../components/fi/FeatureCard';
-import { FinancialGrowthIllustration } from '../../components/fi/FinancialGrowthIllustration';
-import {
-  TrendingUp,
-  Sliders,
-  ShieldCheck,
-  Sparkles,
-  Lightbulb,
-  ChevronRight,
-} from 'lucide-react-native';
+import { ScreenHeader } from '../../components/ui/ScreenHeader';
+import { COLORS, SHADOWS, SIZES, SPACING } from '../../constants/theme';
+import { planQueryClient, useLoansQuery } from '../../services/queryClient';
+import { PlanTabKey } from '../../types/plan';
+import { DebtsSegment } from '../../components/plan/DebtsSegment';
+import { ForecastSegment } from '../../components/plan/ForecastSegment';
+import { ScenariosSegment } from '../../components/plan/ScenariosSegment';
+import { GoalsSegment } from '../../components/plan/GoalsSegment';
+import { PlanCardSkeleton, PlanHeroSkeleton } from '../../components/plan/PlanSkeleton';
 
-export default function FinancialIntelligenceTabScreen() {
+const SEGMENTS: Array<{ key: PlanTabKey; label: string }> = [
+  { key: 'debts', label: 'Debts' },
+  { key: 'forecast', label: 'Forecast' },
+  { key: 'scenarios', label: 'Scenarios' },
+  { key: 'goals', label: 'Goals' },
+];
+
+function parseTabParam(raw?: string | string[]): PlanTabKey | null {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (val === 'debts' || val === 'forecast' || val === 'scenarios' || val === 'goals') {
+    return val;
+  }
+  return null;
+}
+
+function PlanScreenContent() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const loansQuery = useLoansQuery();
+
+  const paramTab = parseTabParam(params.tab);
+  const [selectedTab, setSelectedTab] = useState<PlanTabKey | null>(paramTab);
+
+  // Keep local state in sync when another screen deep-links via ?tab=
+  useEffect(() => {
+    if (paramTab) {
+      setSelectedTab(paramTab);
+    }
+  }, [paramTab]);
+
+  // Default segment: Debts if user has at least one loan, otherwise Forecast
+  useEffect(() => {
+    if (selectedTab !== null) return;
+    if (loansQuery.isSuccess) {
+      setSelectedTab(loansQuery.data.length > 0 ? 'debts' : 'forecast');
+    } else if (loansQuery.isError) {
+      setSelectedTab('forecast');
+    }
+  }, [selectedTab, loansQuery.isSuccess, loansQuery.isError, loansQuery.data]);
+
+  const handleSelectTab = (next: PlanTabKey) => {
+    setSelectedTab(next);
+    router.setParams({ tab: next });
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      {/* Subtle Background Golden Wave Ribbon Watermarks */}
+      {/* Subtle Background Golden Wave Ribbon Watermarks (preserved from Financial Intelligence) */}
       <View style={styles.watermarkLayer} pointerEvents="none">
         <Svg width="100%" height="100%" viewBox="0 0 390 844" fill="none">
           <Path
@@ -37,104 +85,86 @@ export default function FinancialIntelligenceTabScreen() {
         </Svg>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+      <ScreenHeader
+        title="Plan"
+        subtitle="Plan smarter. Make better financial decisions with AI powered insights."
+      />
+
+      {/* Four-Segment Control: Debts · Forecast · Scenarios · Goals */}
+      <View style={styles.segmentedWrap}>
+        <View style={styles.segmentedContainer}>
+          {SEGMENTS.map((seg) => {
+            const active = selectedTab === seg.key;
+            return (
+              <TouchableOpacity
+                key={seg.key}
+                style={[
+                  styles.segmentBtn,
+                  active ? styles.segmentBtnActive : styles.segmentBtnInactive,
+                ]}
+                onPress={() => handleSelectTab(seg.key)}
+                activeOpacity={0.8}
+              >
+                <Typography
+                  variant="caption"
+                  color={active ? COLORS.white : COLORS.primary}
+                  numberOfLines={1}
+                >
+                  {seg.label}
+                </Typography>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flexOne}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* 1. Header Section with Serif Title & Subtle Gold Financial Growth Illustration */}
-        <View style={styles.headerSection}>
-          <View style={styles.headerTextCol}>
-            <Typography variant="h1" color={COLORS.primary} style={styles.title}>
-              Financial{'\n'}Intelligence
-            </Typography>
-            <Typography variant="body" color={COLORS.textSecondary} style={styles.subtitle}>
-              Plan smarter. Make better financial decisions with AI powered insights.
-            </Typography>
-          </View>
-
-          {/* Gold Financial Growth Illustration (Card, Ascending 3D Bars, Arrow, Navy Mini-Card) */}
-          <View style={styles.illustrationWrapper}>
-            <FinancialGrowthIllustration />
-          </View>
-        </View>
-
-        {/* 2. Premium "YOUR FINANCIAL FOCUS" Card */}
-        <TouchableOpacity
-          style={styles.focusCard}
-          activeOpacity={0.8}
-          onPress={() => router.push('/cashflow-detail')}
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
         >
-          {/* Circular Gold Badge with Lightbulb */}
-          <View style={styles.bulbBadge}>
-            <Lightbulb size={22} color="#CFA42A" strokeWidth={2} />
-          </View>
+          {selectedTab === null ? (
+            <View>
+              <PlanHeroSkeleton />
+              <PlanCardSkeleton count={2} />
+            </View>
+          ) : selectedTab === 'debts' ? (
+            <DebtsSegment />
+          ) : selectedTab === 'forecast' ? (
+            <ForecastSegment />
+          ) : selectedTab === 'scenarios' ? (
+            <ScenariosSegment />
+          ) : (
+            <GoalsSegment />
+          )}
 
-          {/* Center Copy */}
-          <View style={styles.focusCopyCol}>
-            <Typography variant="caption" style={styles.focusTag}>
-              YOUR FINANCIAL FOCUS
-            </Typography>
-            <Typography variant="bodyBold" color={COLORS.primary} style={styles.focusHeadline}>
-              Stay ahead of your next financial decision.
-            </Typography>
-            <Typography variant="body" color={COLORS.textSecondary} style={styles.focusSubtext}>
-              Explore your forecast, test scenarios and understand your options.
-            </Typography>
-          </View>
-
-          {/* Right Chevron */}
-          <View style={styles.focusChevron}>
-            <ChevronRight size={18} color="#CFA42A" strokeWidth={2.2} />
-          </View>
-        </TouchableOpacity>
-
-        {/* 3. The 4 Feature Cards (Cash Flow Forecast highlighted with thin gold border) */}
-        <View style={styles.cardsContainer}>
-          {/* Card 1: Cash Flow Forecast (Highlighted with thin gold border matching reference) */}
-          <FeatureCard
-            title="Cash Flow Forecast"
-            description="See where your money is heading"
-            icon={<TrendingUp size={22} color="#D6A928" strokeWidth={2.2} />}
-            highlighted={true}
-            onPress={() => router.push('/cashflow-detail')}
-          />
-
-          {/* Card 2: What-If Simulator */}
-          <FeatureCard
-            title="Update My Plan"
-            description="Change income, spending, and your Safety Buffer"
-            icon={<Sliders size={22} color="#D6A928" strokeWidth={2.2} />}
-            onPress={() => router.push('/simulator')}
-          />
-
-          {/* Card 3: Affordability Check */}
-          <FeatureCard
-            title="Affordability Check"
-            description="Check if you can afford a purchase"
-            icon={<ShieldCheck size={22} color="#D6A928" strokeWidth={2.2} />}
-            onPress={() => router.push('/copilot/affordability')}
-          />
-
-          {/* Card 4: ASSAY Copilot */}
-          <FeatureCard
-            title="ASSAY Copilot"
-            description="Get audited insights and recommendations"
-            icon={<Sparkles size={22} color="#D6A928" strokeWidth={2.2} />}
-            onPress={() => router.push('/copilot/analysis')}
-          />
-        </View>
-
-        {/* Clearance for Floating Dock Tab Bar */}
-        <View style={{ height: 110 }} />
-      </ScrollView>
+          {/* Clearance for Floating Dock Tab Bar */}
+          <View style={styles.bottomSpacer} />
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+export default function PlanTabScreen() {
+  return (
+    <QueryClientProvider client={planQueryClient}>
+      <PlanScreenContent />
+    </QueryClientProvider>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAF9F6', // Warm off-white
+    backgroundColor: '#FAF9F6',
+  },
+  flexOne: {
+    flex: 1,
   },
   watermarkLayer: {
     position: 'absolute',
@@ -143,107 +173,37 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
   },
+  segmentedWrap: {
+    paddingHorizontal: SIZES.padding,
+    paddingTop: SPACING.xs,
+    paddingBottom: SPACING.md,
+  },
+  segmentedContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#F0EFEA',
+    borderRadius: SIZES.heroRadius,
+    padding: 3,
+    gap: 2,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: SPACING.sm + 1,
+    borderRadius: SIZES.cardRadius,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBtnActive: {
+    backgroundColor: COLORS.primary,
+    ...SHADOWS.soft,
+  },
+  segmentBtnInactive: {
+    backgroundColor: 'transparent',
+  },
   scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingHorizontal: SIZES.padding,
+    paddingTop: SPACING.xs,
   },
-  // Header section
-  headerSection: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 18,
-    minHeight: 130,
-  },
-  headerTextCol: {
-    flex: 1,
-    paddingRight: 6,
-  },
-  title: {
-    fontSize: 34,
-    lineHeight: 39,
-    fontFamily: FONTS.heading,
-    letterSpacing: -0.5,
-    marginBottom: 8,
-    color: '#0F172A',
-  },
-  subtitle: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#6B7280',
-    maxWidth: 215,
-    fontFamily: FONTS.body,
-  },
-  illustrationWrapper: {
-    width: 138,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  // Premium "YOUR FINANCIAL FOCUS" Card
-  focusCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderWidth: 1.2,
-    borderColor: '#F0EFEA',
-    marginBottom: 14,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.04,
-        shadowRadius: 8,
-      },
-      android: {
-        elevation: 1,
-      },
-      web: {
-        boxShadow: '0 2px 8px rgba(0, 0, 0, 0.03)',
-      },
-    }),
-  },
-  bulbBadge: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#FCF7EC', // Warm pale-gold circular badge
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
-  },
-  focusCopyCol: {
-    flex: 1,
-  },
-  focusTag: {
-    fontFamily: FONTS.bodyBold,
-    fontSize: 10.5,
-    color: '#CFA42A',
-    letterSpacing: 0.6,
-    marginBottom: 3,
-  },
-  focusHeadline: {
-    fontSize: 14.5,
-    lineHeight: 19,
-    fontFamily: FONTS.bodyBold,
-    color: '#0F172A',
-  },
-  focusSubtext: {
-    fontSize: 12,
-    lineHeight: 16,
-    color: '#6B7280',
-    fontFamily: FONTS.body,
-    marginTop: 3,
-  },
-  focusChevron: {
-    marginLeft: 6,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  // Feature Cards Stack
-  cardsContainer: {
-    gap: 0,
+  bottomSpacer: {
+    height: 110,
   },
 });
