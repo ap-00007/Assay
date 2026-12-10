@@ -236,6 +236,7 @@ def check_affordability_endpoint(
         purchase_amount=payload.purchase_amount,
         purchase_date=payload.purchase_date,
         expense_type=payload.expense_type,
+        recurring_frequency=payload.recurring_frequency or "monthly",
         profile=unified["profile"],
         opening_balance=unified["available_balance"],
         minimum_reserve=unified["settings"].get("minimum_reserve"),

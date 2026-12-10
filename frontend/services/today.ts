@@ -1,8 +1,10 @@
 import { api } from './api';
 import {
   fetchCashFlowForecast,
+  fetchFinancialHealth,
   fetchUpcomingObligations,
   type CashFlowForecast,
+  type FinancialHealth,
   type UpcomingObligationItem,
 } from './finance';
 import { TransactionService, type Transaction } from './transactions';
@@ -98,7 +100,7 @@ function computeAnomalies(
 
 export async function getToday(totalBalance: number): Promise<TodayData> {
   try {
-    const res = await api.get<TodayData>('/api/v1/today');
+    const res = await api.get<TodayData>('/today');
     if (res.data && typeof res.data.status === 'string') {
       return res.data;
     }
@@ -106,7 +108,7 @@ export async function getToday(totalBalance: number): Promise<TodayData> {
     // Endpoint not available yet; fall back to composing from existing endpoints.
   }
 
-  const [forecastRes, obligationsRes, txRes] = await Promise.allSettled([
+  const [forecastRes, obligationsRes, txRes, healthRes] = await Promise.allSettled([
     fetchCashFlowForecast(6, {
       include_income: true,
       include_essential: true,
@@ -118,10 +120,13 @@ export async function getToday(totalBalance: number): Promise<TodayData> {
     TransactionService.fetchFromBackend().catch(() =>
       TransactionService.getTransactions(),
     ),
+    fetchFinancialHealth(),
   ]);
 
   const forecast: CashFlowForecast | null =
     forecastRes.status === 'fulfilled' ? forecastRes.value : null;
+  const backendHealth: FinancialHealth | null =
+    healthRes.status === 'fulfilled' ? healthRes.value : null;
   const rawObligations: UpcomingObligationItem[] =
     obligationsRes.status === 'fulfilled'
       ? obligationsRes.value.obligations ?? []
@@ -221,7 +226,7 @@ export async function getToday(totalBalance: number): Promise<TodayData> {
 
   const dailyBurnRate = dayOfMonth > 0 ? spentTotal / dayOfMonth : 0;
   const hasCategorySpike50Pct = topCategory.deltaVsAvgPct >= 50;
-  const healthScore = computeFinancialHealthScore({
+  const localHealthScore = computeFinancialHealthScore({
     hasTransactions: transactions.length > 0 || spentTotal > 0 || incomeReceived > 0,
     income: incomeReceived,
     spent: spentTotal,
@@ -230,6 +235,22 @@ export async function getToday(totalBalance: number): Promise<TodayData> {
     daysInMonth,
     hasCategorySpike50Pct,
   });
+
+  // Prefer backend financial-health score (computed on latest active ledger month)
+  // and keep the numeric score aligned with the derived status badge.
+  let finalScore =
+    backendHealth && typeof backendHealth.health_score === 'number'
+      ? Math.round(backendHealth.health_score)
+      : localHealthScore.score;
+  const deductions = [...localHealthScore.deductions];
+  if (status === 'at_risk' && finalScore > 58) {
+    finalScore = 58;
+    deductions.unshift('Projected balance falls below reserve floor');
+  } else if (status === 'watch' && finalScore > 84) {
+    finalScore = 84;
+    deductions.unshift('Spending pace above baseline');
+  }
+  const healthScore = { score: Math.max(0, Math.min(100, finalScore)), deductions };
 
   const insight =
     confidence === 'low_data'

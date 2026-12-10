@@ -15,6 +15,7 @@ from app.schemas.account import (
 )
 from app.providers.aa.mock_provider import MockAAProvider, ledger_derived_balance
 from app.api.v1.routes.transactions import get_current_user_id
+from app.services.financial_intelligence.ledger import _request_user_id
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 mock_provider = MockAAProvider()
@@ -66,27 +67,38 @@ def list_accounts(
     db: Session = Depends(get_db),
 ):
     """Returns list of all accounts for the authenticated user."""
-    user_id = get_current_user_id(authorization) if authorization else "usr_demo_01"
+    user_id = (
+        get_current_user_id(authorization)
+        if authorization
+        else (_request_user_id.get() or "usr_demo_01")
+    )
     # Rewrite the primary mock balance from the transaction history before responding,
     # so a previously stored seed cannot be shown as cash.
     from app.services.financial_intelligence.unified_data import get_unified_financial_data
-    get_unified_financial_data(db, user_id=None if user_id == "usr_demo_01" else user_id)
+    unified = get_unified_financial_data(db, user_id=None if user_id == "usr_demo_01" else user_id)
+    acc_filter = (
+        (Account.user_id == user_id) | (Account.user_id.is_(None))
+        if user_id == "usr_demo_01"
+        else (Account.user_id == user_id)
+    )
     accounts = (
         db.query(Account)
-        .filter((Account.user_id == user_id) | (Account.user_id.is_(None)))
+        .filter(acc_filter)
         .all()
     )
 
     if not accounts:
         # Seed initial primary HDFC account if empty
+        acc_id = "acc_hdfc_01" if user_id == "usr_demo_01" else f"acc_hdfc_{user_id}"
+        digits = "".join(ch for ch in user_id if ch.isdigit())[-4:].zfill(4)
         primary = Account(
-            id="acc_hdfc_01",
+            id=acc_id,
             user_id=user_id,
             institution_name="HDFC Bank",
             bank_key="hdfc",
             account_type="Savings Account",
-            account_number_masked="•••• 4821",
-            balance=ledger_derived_balance(),
+            account_number_masked=f"•••• {digits}",
+            balance=unified["available_balance"],
             currency="INR",
             provider="mock_aa",
             status="connected",

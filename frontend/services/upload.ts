@@ -56,20 +56,41 @@ const OCR_TIMEOUT_MS = 90_000;
  * Always resizes high-MP images (e.g. 64MP on Realme) to max width 1200 to prevent native OOM crashes.
  */
 async function prepareReceiptImage(image: CapturedImage): Promise<CapturedImage> {
-  const actions = [{ resize: { width: 1200 } }];
+  // If already small enough (<= 1200px) and JPEG, upload directly without native manipulation
+  if (image.width && image.width <= 1200 && (!image.mimeType || image.mimeType.includes('jpeg') || image.mimeType.includes('jpg'))) {
+    return {
+      uri: image.uri,
+      fileName: image.fileName || `receipt-${Date.now()}.jpg`,
+      mimeType: 'image/jpeg',
+      width: image.width,
+      height: image.height,
+    };
+  }
 
-  const converted = await manipulateAsync(image.uri, actions, {
-    compress: 0.8,
-    format: SaveFormat.JPEG,
-  });
+  try {
+    const actions = image.width && image.width > 1200 ? [{ resize: { width: 1200 } }] : [];
+    const converted = await manipulateAsync(image.uri, actions, {
+      compress: 0.8,
+      format: SaveFormat.JPEG,
+    });
 
-  return {
-    uri: converted.uri,
-    fileName: `receipt-${Date.now()}.jpg`,
-    mimeType: 'image/jpeg',
-    width: converted.width,
-    height: converted.height,
-  };
+    return {
+      uri: converted.uri,
+      fileName: `receipt-${Date.now()}.jpg`,
+      mimeType: 'image/jpeg',
+      width: converted.width,
+      height: converted.height,
+    };
+  } catch {
+    // Fall back to the original captured URI so native image manipulation never crashes the app
+    return {
+      uri: image.uri,
+      fileName: image.fileName || `receipt-${Date.now()}.jpg`,
+      mimeType: image.mimeType || 'image/jpeg',
+      width: image.width,
+      height: image.height,
+    };
+  }
 }
 
 function extractErrorMessage(error: unknown): string {

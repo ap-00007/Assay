@@ -41,6 +41,12 @@ export function ProfileAvatar({
   const [imageError, setImageError] = useState(false);
 
   useEffect(() => {
+    if (seed && !seed.toLowerCase().includes('ashish')) {
+      setAvatarIndex(AvatarService.getIndexForSeed(seed));
+    }
+  }, [seed]);
+
+  useEffect(() => {
     const unsubscribe = AvatarService.subscribe((uri, idx) => {
       setCustomUri(uri);
       // Only update index if this avatar instance tracks the global current user

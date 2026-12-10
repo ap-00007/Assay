@@ -3,8 +3,13 @@ import { MEMOJI_ASSETS, TOTAL_MEMOJIS } from '../constants/memojis';
 type AvatarListener = (customUri: string | null, avatarIndex: number) => void;
 
 function getAvatarIndexForSeed(seed: string): number {
-  if (!seed) return 24;
+  if (!seed) return 1;
   const clean = seed.trim().toLowerCase();
+  if (clean.includes('rajesh')) return 1;
+  if (clean.includes('priya')) return 2;
+  if (clean.includes('arjun')) return 24;
+  if (clean.includes('kavya')) return 7;
+  if (clean.includes('vikram')) return 3;
   if (clean.includes('ashish')) return 24; // Default tech professional with glasses & smile (Ashish / Ashish Panda)
   
   let hash = 0;

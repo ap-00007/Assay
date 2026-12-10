@@ -17,6 +17,7 @@ import { Card } from '../../components/Card';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
 import { COLORS, SIZES, SPACING, FONTS } from '../../constants/theme';
 import { useAAState } from '../../services/aaState';
+import { getActiveUser } from '../../services/auth';
 import { formatINR } from '../../services/finance';
 import { getToday } from '../../services/today';
 import { TodayHeroCard } from '../../components/dashboard/TodayHeroCard';
@@ -38,6 +39,15 @@ export default function Dashboard() {
   const [hasUnreadNotification, setHasUnreadNotification] = useState(true);
   const [showBalance, setShowBalance] = useState(true);
   const [showMoneyLeftInfo, setShowMoneyLeftInfo] = useState(false);
+  const [userName, setUserName] = useState('Rajesh');
+
+  React.useEffect(() => {
+    getActiveUser().then((u) => {
+      if (u?.name) {
+        setUserName(u.name.split(' ')[0]);
+      }
+    });
+  }, []);
 
   const activeAccounts = aaState.connected_accounts.filter(
     (a) => a.status !== 'disconnected',
@@ -69,7 +79,7 @@ export default function Dashboard() {
       {/* 1. Header */}
       <ScreenHeader
         greeting="Good Morning,"
-        userName="Ashish"
+        userName={userName}
         showNotification
         hasUnreadNotification={hasUnreadNotification}
         onNotificationPress={handleNotificationPress}

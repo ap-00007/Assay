@@ -2,7 +2,7 @@ import axios from 'axios';
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
-const API_PORT = 8000;
+const API_PORT = Number(process.env.EXPO_PUBLIC_API_PORT) || 8000;
 const API_PATH = '/api/v1';
 
 function buildApiUrl(host: string): string {
@@ -85,6 +85,18 @@ export const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+api.interceptors.request.use(async (config) => {
+  try {
+    const { getActiveUser } = await import('./auth');
+    const user = await getActiveUser();
+    if (user?.id) {
+      config.headers = config.headers || {};
+      (config.headers as Record<string, string>)['X-Demo-User-Id'] = user.id;
+    }
+  } catch (_) {}
+  return config;
 });
 
 export const endpoints = {

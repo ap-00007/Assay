@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import { fetchAiPreference } from '../../services/finance';
+import { getActiveUser } from '../../services/auth';
 
 interface SettingRowProps {
   icon: React.ReactNode;
@@ -62,10 +63,20 @@ export default function SettingsScreen() {
   const router = useRouter();
   const aaState = useAAState();
   const [aiModeLabel, setAiModeLabel] = useState('Local');
+  const [profileName, setProfileName] = useState('Rajesh Nair');
+  const [profileEmail, setProfileEmail] = useState('rajesh.nair@assay.demo');
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      getActiveUser()
+        .then((u) => {
+          if (active && u) {
+            if (u.name) setProfileName(u.name);
+            if (u.email) setProfileEmail(u.email);
+          }
+        })
+        .catch(() => {});
       fetchAiPreference()
         .then((pref) => {
           if (active) setAiModeLabel(pref.mode === 'cloud' ? 'Cloud' : 'Local');
@@ -98,14 +109,14 @@ export default function SettingsScreen() {
           activeOpacity={0.8}
           onPress={() => router.push('/settings/profile')}
         >
-          <ProfileAvatar size={48} seed="Ashish" style={{ marginRight: 12 }} />
+          <ProfileAvatar size={48} seed={`${profileName}|${profileEmail}`} style={{ marginRight: 12 }} />
 
           <View style={styles.profileInfo}>
             <Typography variant="bodyBold" style={styles.userName}>
-              Ashish Panda
+              {profileName}
             </Typography>
             <Typography variant="caption" color={COLORS.textSecondary}>
-              ashishpanda@email.com
+              {profileEmail}
             </Typography>
           </View>
 

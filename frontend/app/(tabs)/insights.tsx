@@ -21,6 +21,7 @@ import { ForecastSegment } from '../../components/plan/ForecastSegment';
 import { ScenariosSegment } from '../../components/plan/ScenariosSegment';
 import { GoalsSegment } from '../../components/plan/GoalsSegment';
 import { PlanCardSkeleton, PlanHeroSkeleton } from '../../components/plan/PlanSkeleton';
+import { Sparkles, ShieldCheck } from 'lucide-react-native';
 
 const SEGMENTS: Array<{ key: PlanTabKey; label: string }> = [
   { key: 'debts', label: 'Debts' },
@@ -89,6 +90,51 @@ function PlanScreenContent() {
         title="Plan"
         subtitle="Plan smarter. Make better financial decisions with AI powered insights."
       />
+
+      {/* Quick AI Copilot & Affordability Entry Bar */}
+      <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: SPACING.lg, marginBottom: 12 }}>
+        <TouchableOpacity
+          style={{
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            backgroundColor: COLORS.primary,
+            paddingVertical: 10,
+            borderRadius: 12,
+          }}
+          onPress={() => router.push('/copilot/analysis')}
+          activeOpacity={0.85}
+        >
+          <Sparkles size={16} color={COLORS.gold} />
+          <Typography variant="caption" color={COLORS.white} style={{ fontWeight: '700' }}>
+            Ask Copilot
+          </Typography>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={{
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            backgroundColor: COLORS.white,
+            borderWidth: 1,
+            borderColor: COLORS.border,
+            paddingVertical: 10,
+            borderRadius: 12,
+          }}
+          onPress={() => router.push('/copilot/affordability')}
+          activeOpacity={0.85}
+        >
+          <ShieldCheck size={16} color={COLORS.gold} />
+          <Typography variant="caption" color={COLORS.primary} style={{ fontWeight: '700' }}>
+            Can I Afford This?
+          </Typography>
+        </TouchableOpacity>
+      </View>
 
       {/* Four-Segment Control: Debts · Forecast · Scenarios · Goals */}
       <View style={styles.segmentedWrap}>

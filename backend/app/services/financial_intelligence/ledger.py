@@ -7,9 +7,20 @@ transaction lists so manual / bank data is the only source.
 
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+_request_user_id: ContextVar[str | None] = ContextVar("assay_request_user_id", default=None)
+
+
+def set_request_user_id(user_id: str | None) -> Token[str | None]:
+    return _request_user_id.set(user_id.strip() if user_id and user_id.strip() else None)
+
+
+def reset_request_user_id(token: Token[str | None]) -> None:
+    _request_user_id.reset(token)
 
 import pandas as pd
 
@@ -125,6 +136,13 @@ def _empty_profile(user_id: str = "local") -> dict[str, Any]:
     }
 
 
+def _effective_configured_user() -> str:
+    req_uid = _request_user_id.get()
+    if req_uid:
+        return req_uid
+    return (settings.SYNTHETIC_USER_ID or "").strip()
+
+
 def get_active_user_id() -> str | None:
     data_dir = ensure_synthetic_dataset()
     if data_dir is None or not dataset_available(data_dir):
@@ -133,7 +151,7 @@ def get_active_user_id() -> str | None:
     return _resolve_default_user_id(
         fingerprint[0],
         fingerprint[1],
-        (settings.SYNTHETIC_USER_ID or "").strip(),
+        _effective_configured_user(),
     )
 
 
@@ -148,7 +166,7 @@ def get_user_profile(user_id: str | None = None) -> dict[str, Any]:
     active_user = user_id or _resolve_default_user_id(
         fingerprint[0],
         fingerprint[1],
-        (settings.SYNTHETIC_USER_ID or "").strip(),
+        _effective_configured_user(),
     )
     users = frames["users"]
     row = users.loc[users["UserID"].astype(str) == str(active_user)]
@@ -185,7 +203,7 @@ def get_ledger_transactions(
     active_user = user_id or _resolve_default_user_id(
         fingerprint[0],
         fingerprint[1],
-        (settings.SYNTHETIC_USER_ID or "").strip(),
+        _effective_configured_user(),
     )
     scenarios = frames["scenarios"]
     row = scenarios.loc[scenarios["UserID"].astype(str) == str(active_user)]
@@ -244,7 +262,7 @@ def get_monthly_finance_row(
     active_user = user_id or _resolve_default_user_id(
         fingerprint[0],
         fingerprint[1],
-        (settings.SYNTHETIC_USER_ID or "").strip(),
+        _effective_configured_user(),
     )
     rows = monthly[monthly["UserID"].astype(str) == str(active_user)].copy()
     if historical_only and "IsFutureOutcome" in rows.columns:

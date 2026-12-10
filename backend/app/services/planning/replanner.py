@@ -72,7 +72,7 @@ class DynamicReplanner:
         for t in range(T):
             net = incomes[t] - essentials[t] - baseline_discretionary - baseline_savings_goal
             unrelaxed_balance += net
-            if unrelaxed_balance < self.declared_reserve_min:
+            if net < 0 or unrelaxed_balance < self.declared_reserve_min:
                 conflict_detected = True
                 conflict_period = t + 1
                 break
@@ -85,29 +85,30 @@ class DynamicReplanner:
 
         if conflict_detected:
             # Level 1 Relaxation: Reduce Savings Contribution to absorb shock
-            # Reduce savings down to 0 if needed
-            savings_relief = min(active_savings, baseline_savings_goal)
-            active_savings = max(0.0, baseline_savings_goal - savings_relief)
-            proposed_relaxations.append(
-                RelaxationItem(
-                    target="Monthly Savings Contribution",
-                    original_value=baseline_savings_goal,
-                    relaxed_value=active_savings,
-                    rationale=f"Level 1 Relaxation: Paused discretionary savings accumulation to prevent cash reserve breach in Month {conflict_period}."
+            if baseline_savings_goal > 0:
+                savings_relief = min(active_savings, baseline_savings_goal)
+                active_savings = max(0.0, baseline_savings_goal - savings_relief)
+                proposed_relaxations.append(
+                    RelaxationItem(
+                        target="Monthly Savings Contribution",
+                        original_value=baseline_savings_goal,
+                        relaxed_value=active_savings,
+                        rationale=f"Level 1 Relaxation: Paused discretionary savings accumulation to prevent cash reserve breach in Month {conflict_period}."
+                    )
                 )
-            )
 
             # Re-test solvency after Level 1
             solvency_restored = True
             test_balance = starting_cash
             for t in range(T):
-                test_balance += incomes[t] - essentials[t] - active_discretionary - active_savings
-                if test_balance < self.declared_reserve_min:
+                net_test = incomes[t] - essentials[t] - active_discretionary - active_savings
+                test_balance += net_test
+                if net_test < 0 or test_balance < self.declared_reserve_min:
                     solvency_restored = False
                     break
 
-            # Level 2 Relaxation: Trim Discretionary Spending if Level 1 is insufficient
-            if not solvency_restored:
+            # Level 2 Relaxation: Trim Discretionary Spending if Level 1 is insufficient or no savings existed
+            if not solvency_restored or len(proposed_relaxations) == 0:
                 # Halve discretionary spending; no fixed floor — the data decides.
                 relaxed_discretionary = round(active_discretionary * 0.5, 2)
                 proposed_relaxations.append(

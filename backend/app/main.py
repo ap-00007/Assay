@@ -1,7 +1,8 @@
 import logging
 import threading
+from typing import Awaitable, Callable
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import Base, database_is_ready, engine
@@ -19,7 +20,6 @@ if settings.manages_schema:
     try:
         Base.metadata.create_all(bind=engine)
     except Exception as e:
-        import logging
         logging.getLogger(__name__).warning(f"Could not connect to database on startup: {e}")
 
 
@@ -39,6 +39,20 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def demo_user_context_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    from app.services.financial_intelligence.ledger import reset_request_user_id, set_request_user_id
+
+    token = set_request_user_id(request.headers.get("X-Demo-User-Id"))
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_user_id(token)
 
 
 

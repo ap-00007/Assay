@@ -12,8 +12,9 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getActiveUser } from '../../services/auth';
 import { Typography } from '../../components/Typography';
 import { COLORS, FONTS } from '../../constants/theme';
 import {
@@ -73,7 +74,8 @@ export default function AssayCopilotScreen() {
   const router = useRouter();
   const scrollViewRef = useRef<ScrollView>(null);
 
-  // Conversation state
+  // Conversation state (scoped per active user)
+  const [activeUserId, setActiveUserId] = useState<string>('guest');
   const [activeConversationId, setActiveConversationId] = useState<string>('default');
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_WELCOME_MESSAGE]);
   const [savedConversations, setSavedConversations] = useState<StoredConversation[]>([]);
@@ -87,33 +89,55 @@ export default function AssayCopilotScreen() {
   const [historyModalVisible, setHistoryModalVisible] = useState(false);
   const [settingsModalVisible, setSettingsModalVisible] = useState(false);
 
-  // Load saved conversations on mount
-  useEffect(() => {
-    async function loadStoredHistory() {
-      try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY_CONVERSATIONS);
-        if (raw) {
-          const parsed: StoredConversation[] = JSON.parse(raw);
-          setSavedConversations(parsed);
-          const activeId = await AsyncStorage.getItem(STORAGE_KEY_ACTIVE_ID);
-          if (activeId) {
-            const current = parsed.find((c) => c.id === activeId);
-            if (current && current.messages.length > 0) {
-              setActiveConversationId(current.id);
-              setMessages(current.messages);
-            }
-          }
-        }
-      } catch {
-        // Fallback to initial state
-      }
-    }
-    void loadStoredHistory();
-  }, []);
+  const getUserStorageKeys = useCallback((uid: string) => ({
+    convsKey: `${STORAGE_KEY_CONVERSATIONS}.${uid}`,
+    activeIdKey: `${STORAGE_KEY_ACTIVE_ID}.${uid}`,
+  }), []);
 
-  // Save current messages to AsyncStorage
-  const persistConversation = useCallback(async (convId: string, updatedMsgs: ChatMessage[]) => {
+  // Load saved conversations for the currently logged-in user on mount & focus
+  const loadStoredHistory = useCallback(async () => {
     try {
+      const user = await getActiveUser();
+      const uid = user?.id || 'guest';
+      setActiveUserId(uid);
+      const { convsKey, activeIdKey } = getUserStorageKeys(uid);
+      const raw = await AsyncStorage.getItem(convsKey);
+      if (raw) {
+        const parsed: StoredConversation[] = JSON.parse(raw);
+        setSavedConversations(parsed);
+        const activeId = await AsyncStorage.getItem(activeIdKey);
+        const current = activeId ? parsed.find((c) => c.id === activeId) : parsed[0];
+        if (current && current.messages.length > 0) {
+          setActiveConversationId(current.id);
+          setMessages(current.messages);
+          return;
+        }
+      }
+      setSavedConversations([]);
+      setActiveConversationId('default');
+      setMessages([INITIAL_WELCOME_MESSAGE]);
+    } catch {
+      setSavedConversations([]);
+      setActiveConversationId('default');
+      setMessages([INITIAL_WELCOME_MESSAGE]);
+    }
+  }, [getUserStorageKeys]);
+
+  useEffect(() => {
+    void loadStoredHistory();
+  }, [loadStoredHistory]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadStoredHistory();
+    }, [loadStoredHistory]),
+  );
+
+  // Save current messages to user-scoped AsyncStorage
+  const persistConversation = useCallback(async (convId: string, updatedMsgs: ChatMessage[], uidOverride?: string) => {
+    try {
+      const uid = uidOverride || activeUserId || (await getActiveUser())?.id || 'guest';
+      const { convsKey, activeIdKey } = getUserStorageKeys(uid);
       const firstUserMsg = updatedMsgs.find((m) => m.sender === 'user');
       const title = firstUserMsg ? firstUserMsg.text.slice(0, 36) + '...' : 'Financial Intelligence Chat';
       const nowFormatted = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -140,14 +164,14 @@ export default function AssayCopilotScreen() {
             ...prev,
           ];
         }
-        void AsyncStorage.setItem(STORAGE_KEY_CONVERSATIONS, JSON.stringify(updated)).catch(() => {});
-        void AsyncStorage.setItem(STORAGE_KEY_ACTIVE_ID, convId).catch(() => {});
+        void AsyncStorage.setItem(convsKey, JSON.stringify(updated)).catch(() => {});
+        void AsyncStorage.setItem(activeIdKey, convId).catch(() => {});
         return updated;
       });
     } catch {
       // Storage failure non-blocking
     }
-  }, []);
+  }, [activeUserId, getUserStorageKeys]);
 
   const handleSend = async (queryText: string) => {
     const textToSend = queryText.trim();
@@ -174,7 +198,9 @@ export default function AssayCopilotScreen() {
     setLoading(true);
 
     try {
-      const responseData = await queryCopilot(textToSend);
+      const responseData = await queryCopilot(textToSend, {
+        session_id: `${activeUserId}:${activeConversationId}`,
+      });
 
       const assistantMsg: ChatMessage = {
         id: `assist-${Date.now()}`,
@@ -188,16 +214,30 @@ export default function AssayCopilotScreen() {
       setMessages(finalMessages);
       void persistConversation(activeConversationId, finalMessages);
     } catch {
-      const fallbackMsg: ChatMessage = {
-        id: `assist-${Date.now()}`,
-        sender: 'assistant',
-        text: "Couldn't reach Assay just now, so I don't have a figure from your transactions. Try the question again.",
-        timestamp: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
-      };
-
-      const finalMessages = [...nextMessages, fallbackMsg];
-      setMessages(finalMessages);
-      void persistConversation(activeConversationId, finalMessages);
+      try {
+        const { processOnDeviceQuery } = await import('../../services/offlineCopilot');
+        const offlineData = await processOnDeviceQuery(textToSend);
+        const assistantMsg: ChatMessage = {
+          id: `assist-${Date.now()}`,
+          sender: 'assistant',
+          text: offlineData.answer || 'Here is the on-device financial analysis grounded in your verified data.',
+          timestamp: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
+          data: offlineData,
+        };
+        const finalMessages = [...nextMessages, assistantMsg];
+        setMessages(finalMessages);
+        void persistConversation(activeConversationId, finalMessages);
+      } catch {
+        const fallbackMsg: ChatMessage = {
+          id: `assist-${Date.now()}`,
+          sender: 'assistant',
+          text: "Couldn't reach Assay just now, so I don't have a figure from your transactions. Try the question again.",
+          timestamp: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
+        };
+        const finalMessages = [...nextMessages, fallbackMsg];
+        setMessages(finalMessages);
+        void persistConversation(activeConversationId, finalMessages);
+      }
     } finally {
       setLoading(false);
       setTimeout(() => {
@@ -211,14 +251,16 @@ export default function AssayCopilotScreen() {
     setActiveConversationId(newId);
     setMessages([INITIAL_WELCOME_MESSAGE]);
     setHistoryModalVisible(false);
-    void AsyncStorage.setItem(STORAGE_KEY_ACTIVE_ID, newId).catch(() => {});
+    const { activeIdKey } = getUserStorageKeys(activeUserId);
+    void AsyncStorage.setItem(activeIdKey, newId).catch(() => {});
   };
 
   const handleSelectPastConversation = (conv: StoredConversation) => {
     setActiveConversationId(conv.id);
     setMessages(conv.messages);
     setHistoryModalVisible(false);
-    void AsyncStorage.setItem(STORAGE_KEY_ACTIVE_ID, conv.id).catch(() => {});
+    const { activeIdKey } = getUserStorageKeys(activeUserId);
+    void AsyncStorage.setItem(activeIdKey, conv.id).catch(() => {});
   };
 
   const handleConfirmClearChat = () => {
@@ -322,11 +364,84 @@ export default function AssayCopilotScreen() {
                     {msg.text}
                   </Typography>
 
-                  {/* Audited Intelligence 4-Part Structure if available */}
+                  {/* Intent-Driven Generative UI */}
                   {msg.data && (
                     <View style={styles.auditContainer}>
-                      {/* What We Know */}
-                      {msg.data.what_we_know && msg.data.what_we_know.length > 0 && (
+                      {/* 1. Affordability Verdict Pill */}
+                      {msg.data.intent === 'affordability' && msg.data.analysis && (
+                        <View
+                          style={{
+                            alignSelf: 'flex-start',
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                            borderRadius: 999,
+                            backgroundColor: msg.data.analysis.can_afford ? 'rgba(22,163,74,0.12)' : 'rgba(220,38,38,0.12)',
+                            marginBottom: 6,
+                          }}
+                        >
+                          <Typography
+                            variant="caption"
+                            style={{
+                              fontFamily: FONTS.bodyBold,
+                              color: msg.data.analysis.can_afford ? '#15803D' : '#B91C1C',
+                            }}
+                          >
+                            {msg.data.analysis.can_afford ? 'Affordable within Safety Buffer' : 'Cash-Flow Pressure Warning'}
+                          </Typography>
+                        </View>
+                      )}
+
+                      {/* 2. Quick-Tap Amount Chips when price is missing */}
+                      {msg.data.intent === 'affordability_clarification' && (
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                          {['₹5,000', '₹15,000', '₹50,000'].map((amtLabel) => (
+                            <TouchableOpacity
+                              key={amtLabel}
+                              style={styles.actionChip}
+                              onPress={() => handleSend(`What about ${amtLabel} instead?`)}
+                              activeOpacity={0.8}
+                            >
+                              <Typography variant="caption" color={COLORS.primary} style={{ fontFamily: FONTS.bodyBold }}>
+                                Try {amtLabel}
+                              </Typography>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
+
+                      {/* 3. Dynamic Category Spend Bars for spending_spike */}
+                      {msg.data.intent === 'spending_spike' &&
+                        Array.isArray(msg.data.analysis?.top_categories) &&
+                        msg.data.analysis.top_categories.length > 0 && (
+                          <View style={styles.evidenceBox}>
+                            <Typography variant="caption" color={COLORS.primary} style={styles.auditSectionHeading}>
+                              Top Spending Drivers
+                            </Typography>
+                            {msg.data.analysis.top_categories.map((catItem: any, idx: number) => {
+                              const totalDebits = Number(msg.data?.analysis?.total_debits) || 1;
+                              const pct = Math.min(100, Math.max(4, Math.round((Number(catItem.amount) / totalDebits) * 100)));
+                              return (
+                                <View key={idx} style={{ marginBottom: 8 }}>
+                                  <View style={styles.evidenceItemRow}>
+                                    <Typography variant="caption" color={COLORS.textSecondary}>{catItem.category}</Typography>
+                                    <Typography variant="caption" color={COLORS.primary} style={{ fontFamily: FONTS.bodyBold }}>
+                                      ₹{Number(catItem.amount).toLocaleString('en-IN')} ({pct}%)
+                                    </Typography>
+                                  </View>
+                                  <View style={{ height: 6, backgroundColor: '#E5E7EB', borderRadius: 3, overflow: 'hidden', marginTop: 3 }}>
+                                    <View style={{ width: `${pct}%`, height: '100%', backgroundColor: COLORS.gold }} />
+                                  </View>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        )}
+
+                      {/* 4. Supporting Evidence (omitted on out_of_scope so irrelevant stats don't clutter) */}
+                      {msg.data.intent !== 'out_of_scope' &&
+                        msg.data.intent !== 'spending_spike' &&
+                        msg.data.what_we_know &&
+                        msg.data.what_we_know.length > 0 && (
                         <View style={styles.evidenceBox}>
                           <Typography variant="caption" color={COLORS.primary} style={styles.auditSectionHeading}>
                             Supporting Evidence
@@ -344,8 +459,8 @@ export default function AssayCopilotScreen() {
                         </View>
                       )}
 
-                      {/* What May Happen */}
-                      {msg.data.what_may_happen && (
+                      {/* 5. What May Happen */}
+                      {msg.data.intent !== 'out_of_scope' && msg.data.what_may_happen && (
                         <View style={styles.contextBox}>
                           <Typography variant="caption" color={COLORS.textSecondary} style={{ lineHeight: 18 }}>
                             {msg.data.what_may_happen}
@@ -353,8 +468,8 @@ export default function AssayCopilotScreen() {
                         </View>
                       )}
 
-                      {/* Next Step / Action */}
-                      {msg.data.what_you_can_do && (
+                      {/* 6. Next Step / Action */}
+                      {msg.data.intent !== 'out_of_scope' && msg.data.what_you_can_do && (
                         <TouchableOpacity
                           style={styles.actionChip}
                           onPress={() => {
