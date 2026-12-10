@@ -1,4 +1,5 @@
 import { Stack } from 'expo-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Platform, LogBox } from 'react-native';
 import { useFonts, AnticDidone_400Regular } from '@expo-google-fonts/antic-didone';
 import { 
@@ -35,6 +36,8 @@ LogBox.ignoreLogs([
 
 SplashScreen.preventAutoHideAsync();
 
+const queryClient = new QueryClient();
+
 export default function RootLayout() {
   const [loaded, error] = useFonts({
     AnticDidone_400Regular,
@@ -58,12 +61,13 @@ export default function RootLayout() {
   }
 
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: COLORS.background },
-      }}
-    >
+    <QueryClientProvider client={queryClient}>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: COLORS.background },
+        }}
+      >
       <Stack.Screen name="index" />
       <Stack.Screen name="auth/login" options={{ presentation: 'card', gestureEnabled: false }} />
       <Stack.Screen name="auth/signup" options={{ presentation: 'card', gestureEnabled: false }} />
@@ -95,7 +99,8 @@ export default function RootLayout() {
       <Stack.Screen name="forecast/scenarios" options={{ presentation: 'card' }} />
       <Stack.Screen name="forecast/obligations" options={{ presentation: 'card' }} />
       <Stack.Screen name="forecast/settings" options={{ presentation: 'card' }} />
-    </Stack>
+      </Stack>
+    </QueryClientProvider>
   );
 }
 

@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlurView } from 'expo-blur';
+import { useRouter } from 'expo-router';
 import { COLORS } from '../../constants/theme';
 import {
   Home,
@@ -35,8 +36,8 @@ export interface FloatingTabBarProps {
   };
   navigateToTab?: (routeKey: string) => void;
   navigation?: {
-    emit: (event: any) => any;
-    navigate: (name: string, params?: any) => void;
+    emit?: (event: any) => any;
+    navigate?: (name: string, params?: any) => void;
   };
 }
 
@@ -47,6 +48,7 @@ export function FloatingTabBar({
   navigateToTab,
   navigation,
 }: FloatingTabBarProps) {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const screenWidth = Dimensions.get('window').width;
   const [dockWidth, setDockWidth] = useState(screenWidth - 28);
@@ -158,7 +160,7 @@ export function FloatingTabBar({
 
   const handlePress = (route: any, index: number, isFocused: boolean) => {
     const eventEmitter = emitter ?? navigation;
-    const event = eventEmitter?.emit({
+    const event = eventEmitter?.emit?.({
       type: 'tabPress',
       target: route.key,
       canPreventDefault: true,
@@ -168,14 +170,17 @@ export function FloatingTabBar({
       animateCapsule(index);
       if (navigateToTab) {
         navigateToTab(route.key);
+      } else if (navigation?.navigate) {
+        navigation.navigate(route.name, route.params);
       } else {
-        navigation?.navigate(route.name, route.params);
+        const target = route.name === 'index' ? '/(tabs)' : `/(tabs)/${route.name}`;
+        router.navigate(target as any);
       }
     }
   };
 
   const handleLongPress = (route: any) => {
-    (emitter ?? navigation)?.emit({
+    (emitter ?? navigation)?.emit?.({
       type: 'tabLongPress',
       target: route.key,
     });
