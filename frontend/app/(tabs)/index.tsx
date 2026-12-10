@@ -1,98 +1,64 @@
-import React from 'react';
-import { View, ScrollView, StyleSheet, TouchableOpacity, Text } from 'react-native';
+import React, { useState } from 'react';
+import {
+  View,
+  ScrollView,
+  StyleSheet,
+  TouchableOpacity,
+  Text,
+  RefreshControl,
+  Modal,
+  Pressable,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 import { Typography } from '../../components/Typography';
 import { Card } from '../../components/Card';
 import { ScreenHeader } from '../../components/ui/ScreenHeader';
-import { TopSpendingCategoriesChart } from '../../components/ui/TopSpendingCategoriesChart';
 import { COLORS, SIZES, SPACING, FONTS } from '../../constants/theme';
 import { useAAState } from '../../services/aaState';
-import {
-  fetchCashFlowForecast,
-  fetchUpcomingObligations,
-  formatINR,
-  type CashFlowForecast,
-  type UpcomingObligationItem,
-} from '../../services/finance';
-import {
-  ScanLine,
-  Image as ImageIcon,
-  Users,
-  PieChart,
-  Sparkles,
-  Calendar,
-  AlertCircle,
-  Eye,
-  EyeOff,
-  ChevronRight,
-} from 'lucide-react-native';
+import { formatINR } from '../../services/finance';
+import { getToday } from '../../services/today';
+import { TodayHeroCard } from '../../components/dashboard/TodayHeroCard';
+import { TodayStatRow } from '../../components/dashboard/TodayStatRow';
+import { PaceBarCard } from '../../components/dashboard/PaceBarCard';
+import { SafeToSpendCard } from '../../components/dashboard/SafeToSpendCard';
+import { TopCategoryCard } from '../../components/dashboard/TopCategoryCard';
+import { WhatChangedCard } from '../../components/dashboard/WhatChangedCard';
+import { RecommendedActionCard } from '../../components/dashboard/RecommendedActionCard';
+import { AnomaliesRow } from '../../components/dashboard/AnomaliesRow';
+import { UpcomingObligationsCard } from '../../components/dashboard/UpcomingObligationsCard';
+import { TotalBalanceCard } from '../../components/dashboard/TotalBalanceCard';
+import { TodaySkeleton } from '../../components/dashboard/TodaySkeleton';
+import { AlertCircle, RefreshCw } from 'lucide-react-native';
 
 export default function Dashboard() {
   const router = useRouter();
   const aaState = useAAState();
-  const [hasUnreadNotification, setHasUnreadNotification] = React.useState(true);
-  const [showBalance, setShowBalance] = React.useState(true);
-
-  const [forecast, setForecast] = React.useState<CashFlowForecast | null>(null);
-  const [obligations, setObligations] = React.useState<UpcomingObligationItem[]>([]);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    fetchCashFlowForecast(6, {
-      include_income: true,
-      include_essential: true,
-      include_discretionary: true,
-      include_debt: true,
-      include_obligations: true,
-    })
-      .then((data) => {
-        if (!cancelled) setForecast(data);
-      })
-      .catch(() => {
-        if (!cancelled) setForecast(null);
-      });
-    fetchUpcomingObligations(6)
-      .then((data) => {
-        if (!cancelled) setObligations(data.obligations ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setObligations([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const [hasUnreadNotification, setHasUnreadNotification] = useState(true);
+  const [showBalance, setShowBalance] = useState(true);
+  const [showMoneyLeftInfo, setShowMoneyLeftInfo] = useState(false);
 
   const activeAccounts = aaState.connected_accounts.filter(
-    (a) => a.status !== 'disconnected'
+    (a) => a.status !== 'disconnected',
   );
   const hasConnectedAccounts = aaState.aa_connected && activeAccounts.length > 0;
-
-  // Calculate Total Bank Balance from all active linked accounts
   const totalBankBalance = activeAccounts.reduce(
     (sum, acc) => sum + (Number(acc.balance) || 0),
-    0
+    0,
   );
 
-  // Same monthly rates as Cash Flow Forecast: trailing run-rate from transactions,
-  // not a sum of the first page of the transaction list.
-  const monthlyIncome = forecast?.monthly_income ?? null;
-  const monthlySpending =
-    forecast != null
-      ? forecast.monthly_essential +
-        forecast.monthly_discretionary +
-        forecast.monthly_debt +
-        forecast.monthly_savings
-      : null;
-  const moneyLeft =
-    monthlyIncome != null && monthlySpending != null ? monthlyIncome - monthlySpending : null;
-  const upcomingObligations = obligations.filter(
-    (item, index, all) => all.findIndex((other) => other.name === item.name) === index,
-  ).slice(0, 2);
-
-  const formatCurrency = (val: number) => `₹${val.toLocaleString('en-IN')}`;
-  const formatSigned = (val: number) => `${val < 0 ? '−' : ''}${formatINR(val)}`;
+  const {
+    data,
+    isLoading,
+    isError,
+    refetch,
+    isRefetching,
+  } = useQuery({
+    queryKey: ['today', totalBankBalance, hasConnectedAccounts],
+    queryFn: () => getToday(totalBankBalance),
+    staleTime: 1000 * 60 * 2,
+  });
 
   const handleNotificationPress = () => {
     setHasUnreadNotification(false);
@@ -100,7 +66,7 @@ export default function Dashboard() {
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* Unified Header */}
+      {/* 1. Header */}
       <ScreenHeader
         greeting="Good Morning,"
         userName="Ashish"
@@ -112,8 +78,17 @@ export default function Dashboard() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefetching}
+            onRefresh={() => {
+              void refetch();
+            }}
+            tintColor={COLORS.primary}
+          />
+        }
       >
-        {/* Subtle limited insights banner if user chose Set Up Later or disconnected */}
+        {/* Limited insights banner when no bank is connected */}
         {!hasConnectedAccounts && (
           <View style={styles.limitedBanner}>
             <View style={styles.limitedBannerLeft}>
@@ -121,7 +96,11 @@ export default function Dashboard() {
                 <AlertCircle size={18} color="#D97706" />
               </View>
               <View style={styles.limitedTextWrap}>
-                <Typography variant="bodySemiBold" color={COLORS.primary} style={{ fontSize: 13.5 }}>
+                <Typography
+                  variant="bodySemiBold"
+                  color={COLORS.primary}
+                  style={{ fontSize: 13.5 }}
+                >
                   Financial insights are limited
                 </Typography>
                 <Typography variant="caption" color={COLORS.textSecondary}>
@@ -139,289 +118,178 @@ export default function Dashboard() {
           </View>
         )}
 
-        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            HERO CARD: TOTAL BANK BALANCE (Screen 8)
-            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        <Card variant="hero" style={styles.heroCard}>
-          <View style={styles.heroTopRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Typography variant="secondary" color={COLORS.textSecondary} style={styles.heroLabel}>
-                {hasConnectedAccounts ? 'Total Bank Balance' : 'Total spent this month'}
-              </Typography>
-              {hasConnectedAccounts && (
-                <TouchableOpacity
-                  onPress={() => setShowBalance(!showBalance)}
-                  activeOpacity={0.7}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  {showBalance ? (
-                    <Eye size={16} color="rgba(255, 255, 255, 0.7)" />
-                  ) : (
-                    <EyeOff size={16} color="rgba(255, 255, 255, 0.7)" />
-                  )}
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {hasConnectedAccounts && (
-              <TouchableOpacity
-                style={styles.bankStatusPill}
-                onPress={() => router.push('/settings/connected-accounts')}
-                activeOpacity={0.8}
-              >
-                <View style={styles.statusDot} />
-                <Text style={styles.bankStatusText}>
-                  {activeAccounts.length > 1
-                    ? `${activeAccounts.map((a) => a.bankName.replace(' Bank', '')).join(' & ')} • Synced`
-                    : `${activeAccounts[0]?.bankName || 'HDFC Bank'} • Synced`}
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <View style={styles.amountRow}>
-            <Typography variant="h1" color={COLORS.white} style={styles.heroAmount}>
-              {hasConnectedAccounts
-                ? showBalance
-                  ? formatCurrency(totalBankBalance)
-                  : '••••••'
-                : '—'}
+        {isLoading ? (
+          <TodaySkeleton />
+        ) : isError || !data ? (
+          <Card style={styles.errorCard}>
+            <Typography variant="bodyBold" color={COLORS.primary}>
+              Unable to load today's summary
             </Typography>
-          </View>
-
-          {/* Key Monthly Cash Flow Metrics: Cash In, Cash Out, Remaining This Month */}
-          <View style={styles.heroMetricsGrid}>
-            <View style={styles.heroMetricCol}>
-              <View style={styles.metricLabelContainer}>
-                <Typography variant="caption" style={styles.metricLabel} numberOfLines={2}>
-                  Monthly Income
-                </Typography>
-              </View>
-              <Typography variant="bodyBold" color={COLORS.white} style={styles.metricValue} numberOfLines={1}>
-                {monthlyIncome != null ? formatINR(monthlyIncome) : '—'}
-              </Typography>
-            </View>
-
-            <View style={[styles.heroMetricCol, styles.heroMetricColCenter]}>
-              <View style={styles.metricLabelContainer}>
-                <Typography variant="caption" style={styles.metricLabel} numberOfLines={2}>
-                  Monthly Spending & Bills
-                </Typography>
-              </View>
-              <Typography variant="bodyBold" color={COLORS.white} style={styles.metricValue} numberOfLines={1}>
-                {monthlySpending != null ? formatINR(monthlySpending) : '—'}
-              </Typography>
-            </View>
-
-            <View style={[styles.heroMetricCol, styles.heroMetricColRight]}>
-              <View style={[styles.metricLabelContainer, styles.metricLabelContainerRight]}>
-                <Typography variant="caption" style={[styles.metricLabel, styles.metricLabelRight]} numberOfLines={2}>
-                  Money Left Each Month
-                </Typography>
-              </View>
-              <Typography variant="bodyBold" color={COLORS.gold} style={[styles.metricValue, styles.metricValueRight]} numberOfLines={1}>
-                {moneyLeft != null ? formatSigned(moneyLeft) : '—'}
-              </Typography>
-            </View>
-          </View>
-          <Typography variant="caption" style={styles.heroAverageNote}>
-            6-month average from your transactions, not one salary payment.
-          </Typography>
-        </Card>
-
-        {/* Quick Actions */}
-        <View style={styles.quickActions}>
-          <ActionItem
-            icon={<ScanLine color={COLORS.primary} size={22} strokeWidth={1.8} />}
-            title="Scan Receipt"
-            onPress={() => router.push('/upload')}
-          />
-          <ActionItem
-            icon={<ImageIcon color={COLORS.primary} size={22} strokeWidth={1.8} />}
-            title="Upload UPI"
-            onPress={() => router.push('/upload')}
-          />
-          <ActionItem
-            icon={<Users color={COLORS.primary} size={22} strokeWidth={1.8} />}
-            title="Split Bill"
-            onPress={() => router.push('/split')}
-          />
-          <ActionItem
-            icon={<PieChart color={COLORS.primary} size={22} strokeWidth={1.8} />}
-            title="Insights"
-            onPress={() => router.push('/(tabs)/insights')}
-          />
-        </View>
-
-        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            FINANCIAL INTELLIGENCE ENTRY POINT (Mockup Screen 1)
-            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        <View style={styles.fiSectionWrap}>
-          <Typography variant="cardHeading" style={styles.fiSectionTitle}>
-            Financial Intelligence
-          </Typography>
-          <TouchableOpacity
-            style={styles.fiCard}
-            onPress={() => router.push('/(tabs)/insights')}
-            activeOpacity={0.8}
-          >
-            <View style={styles.fiIconBox}>
-              <Sparkles size={20} color={COLORS.gold} />
-            </View>
-            <View style={styles.fiContent}>
-              <Typography variant="bodyBold" color={COLORS.primary} style={styles.fiCardTitle}>
-                Financial Intelligence
-              </Typography>
-              <Typography variant="caption" color={COLORS.textSecondary}>
-                Plan smarter with AI insights
-              </Typography>
-            </View>
-            <ChevronRight size={18} color={COLORS.textSecondary} />
-          </TouchableOpacity>
-        </View>
-
-        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            UPCOMING OBLIGATIONS & CASH FLOW
-            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        {aaState.aa_connected && (
-          <Card style={styles.obligationCard}>
-            <View style={styles.obligationHeadingBlock}>
-              <Typography variant="cardHeading" style={styles.obligationTitle}>
-                Upcoming Obligations
-              </Typography>
-              <Typography variant="caption" color={COLORS.textSecondary} style={styles.obligationSubtitle}>
-                {upcomingObligations.length > 0
-                  ? `Next due ${upcomingObligations[0].due_date}`
-                  : 'None found in your transactions'}
-              </Typography>
-            </View>
-
-            <View style={styles.obligationList}>
-              {upcomingObligations.length === 0 ? (
-                <Typography variant="caption" color={COLORS.textSecondary}>
-                  Recurring bills show here once they appear in your transactions.
-                </Typography>
-              ) : (
-                upcomingObligations.map((item, index) => (
-                  <View key={item.id}>
-                    {index > 0 ? <View style={styles.obligationDivider} /> : null}
-                    <View style={styles.obligationRow}>
-                      <View style={styles.calendarIconWrapper}>
-                        <Calendar size={18} color={COLORS.primary} strokeWidth={1.8} />
-                      </View>
-                      <View style={styles.obligationInfo}>
-                        <Typography variant="bodySemiBold" color={COLORS.primary} style={styles.obligationBillName} numberOfLines={1}>
-                          {item.name}
-                        </Typography>
-                        <Typography variant="caption" color={COLORS.textSecondary} style={styles.obligationMeta} numberOfLines={1}>
-                          {`Due ${item.due_date}${item.recurrence ? ` • ${item.recurrence}` : ''}`}
-                        </Typography>
-                      </View>
-                      <View style={styles.obligationAmountWrapper}>
-                        <Typography variant="bodyBold" color={COLORS.primary} style={styles.obligationAmount} numberOfLines={1}>
-                          {formatINR(item.amount)}
-                        </Typography>
-                      </View>
-                    </View>
-                  </View>
-                ))
-              )}
-            </View>
+            <Typography
+              variant="caption"
+              color={COLORS.textSecondary}
+              style={styles.errorSub}
+            >
+              Check your connection and try again.
+            </Typography>
+            <TouchableOpacity
+              style={styles.retryButton}
+              onPress={() => refetch()}
+              activeOpacity={0.8}
+            >
+              <RefreshCw size={14} color={COLORS.white} />
+              <Text style={styles.retryText}>Retry</Text>
+            </TouchableOpacity>
           </Card>
+        ) : (
+          <>
+            {/* 2. Hero card */}
+            <TodayHeroCard
+              status={data.status}
+              confidence={data.confidence}
+              healthScore={data.healthScore?.score ?? 0}
+              likely={data.projection.likely}
+              worstCase={data.projection.worstCase}
+              bestCase={data.projection.bestCase}
+              hasProjectionRange={data.hasProjectionRange}
+              onPress={() => router.push('/cashflow-detail')}
+            />
+
+            {/* 3. Two-up stat row */}
+            <TodayStatRow
+              spentTotal={data.spent.total}
+              essential={data.spent.essential}
+              discretionary={data.spent.discretionary}
+              moneyLeft={data.moneyLeft}
+              onPressMoneyLeftInfo={() => setShowMoneyLeftInfo(true)}
+            />
+
+            {/* 4. Pace bar */}
+            <PaceBarCard
+              dayOfMonth={data.pace.dayOfMonth}
+              daysInMonth={data.pace.daysInMonth}
+              ratio={data.pace.ratio}
+              status={data.status}
+            />
+
+            {/* 5. Safe to spend today */}
+            <SafeToSpendCard amount={data.safeToSpendToday} />
+
+            {/* 6. Top spending category */}
+            <TopCategoryCard
+              name={data.topCategory.name}
+              amount={data.topCategory.amount}
+              deltaVsAvgPct={data.topCategory.deltaVsAvgPct}
+              onPress={() => router.push('/(tabs)/transactions')}
+            />
+
+            {/* 7. What changed */}
+            {data.insight ? <WhatChangedCard insight={data.insight} /> : null}
+
+            {/* 8. Recommended action */}
+            {data.action ? (
+              <RecommendedActionCard
+                title={data.action.title}
+                cta={data.action.cta}
+                onPressCta={() =>
+                  router.push({
+                    pathname: '/copilot/analysis',
+                    params: { q: data.action!.copilotPrompt },
+                  })
+                }
+                onPressWhy={() =>
+                  router.push({
+                    pathname: '/copilot/analysis',
+                    params: { q: data.action!.copilotPrompt },
+                  })
+                }
+              />
+            ) : null}
+
+            {/* 9. Anomaly / recurring cards (hidden when empty) */}
+            <AnomaliesRow items={data.anomalies} />
+
+            {/* 10. Upcoming obligations */}
+            <UpcomingObligationsCard
+              obligations={data.obligations}
+              onPressSeeAll={() => router.push('/recurring')}
+            />
+
+            {/* 11. Total balance */}
+            <TotalBalanceCard
+              totalBalance={data.totalBalance}
+              showBalance={showBalance}
+              onToggleBalance={() => setShowBalance((prev) => !prev)}
+              hasConnectedAccounts={hasConnectedAccounts}
+            />
+          </>
         )}
 
-        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            SPENDING BREAKDOWN
-            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        <Card style={styles.sectionCard}>
-          <Typography variant="h3" style={styles.sectionTitle}>
-            Top Spending Categories
-          </Typography>
-
-          <TopSpendingCategoriesChart />
-        </Card>
-
-        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            MONEY LEAKS
-            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        <Card style={styles.sectionCard}>
-          <View style={styles.leakHeader}>
-            <Typography variant="h3">Money Leaks</Typography>
-            <View style={styles.leakTotalBadge}>
-              <Typography variant="caption" color={COLORS.error}>
-                ₹1,450 Total
-              </Typography>
-            </View>
-          </View>
-
-          <View style={styles.leakList}>
-            <LeakItem title="Tea & Coffee" amount="₹450" count="9 micro-transactions" />
-            <LeakItem title="Snacks" amount="₹600" count="12 transactions" />
-            <LeakItem title="Auto & Quick Cabs" amount="₹250" count="4 short rides" />
-            <LeakItem title="Impulse Buys" amount="₹150" count="3 small orders" />
-          </View>
-
-          <View style={styles.leakFooterBox}>
-            <Typography variant="caption" color={COLORS.textSecondary} align="center">
-              Small purchases under ₹100 often go unnoticed.
-            </Typography>
-          </View>
-        </Card>
-
-        {/* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-            FINANCIAL COPILOT INSIGHT: POSITIVE CASH FLOW TRAJECTORY
-            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ */}
-        <Card style={styles.insightCard}>
-          <View style={styles.insightHeader}>
-            <View style={styles.insightTag}>
-              <Sparkles size={13} color={COLORS.gold} />
-              <Text style={styles.insightTagText}>ASSAY CLARITY</Text>
-            </View>
-            <Typography variant="caption" color={COLORS.textSecondary}>
-              Automated Analysis
-            </Typography>
-          </View>
-
-          <Typography variant="bodyBold" color={COLORS.primary} style={styles.insightHeadline}>
-            {aaState.aa_connected
-              ? "Positive Cash Flow Trajectory"
-              : "Basic spend tracking active"}
-          </Typography>
-          <Typography variant="secondary" color={COLORS.textSecondary} style={styles.insightDetail}>
-            {aaState.aa_connected
-              ? "Your liquid reserves comfortably cover projected month-end commitments of ₹14,200. ₹52,550 surplus is eligible for compounding."
-              : "Upload recent receipts or link your account via Settings to unlock full cash flow forecasting."}
-          </Typography>
-        </Card>
-
-        {/* Bottom padding for tab bar and floating action elements */}
         <View style={{ height: 120 }} />
       </ScrollView>
+
+      {/* "How is this calculated?" modal */}
+      <Modal
+        visible={showMoneyLeftInfo}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowMoneyLeftInfo(false)}
+      >
+        <Pressable
+          style={styles.modalOverlay}
+          onPress={() => setShowMoneyLeftInfo(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
+            <Typography variant="cardHeading" style={styles.modalTitle}>
+              How Money Left is calculated
+            </Typography>
+            <Typography
+              variant="secondary"
+              color={COLORS.textSecondary}
+              style={styles.modalBody}
+            >
+              Money left = income received − spent so far − obligations still due this month.
+            </Typography>
+            {data?.moneyLeftBreakdown && (
+              <View style={styles.breakdownBox}>
+                <View style={styles.breakdownRow}>
+                  <Typography variant="caption" color={COLORS.textSecondary}>
+                    Income received
+                  </Typography>
+                  <Typography variant="bodySemiBold" color={COLORS.primary}>
+                    {formatINR(data.moneyLeftBreakdown.incomeReceived)}
+                  </Typography>
+                </View>
+                <View style={styles.breakdownRow}>
+                  <Typography variant="caption" color={COLORS.textSecondary}>
+                    Spent so far
+                  </Typography>
+                  <Typography variant="bodySemiBold" color={COLORS.primary}>
+                    −{formatINR(data.moneyLeftBreakdown.spentSoFar)}
+                  </Typography>
+                </View>
+                <View style={styles.breakdownRow}>
+                  <Typography variant="caption" color={COLORS.textSecondary}>
+                    Obligations due
+                  </Typography>
+                  <Typography variant="bodySemiBold" color={COLORS.primary}>
+                    −{formatINR(data.moneyLeftBreakdown.obligationsDue)}
+                  </Typography>
+                </View>
+              </View>
+            )}
+            <TouchableOpacity
+              style={styles.modalCloseBtn}
+              onPress={() => setShowMoneyLeftInfo(false)}
+            >
+              <Text style={styles.modalCloseText}>Got it</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
-
-const ActionItem = ({ icon, title, onPress }: { icon: React.ReactNode; title: string; onPress: () => void }) => (
-  <TouchableOpacity style={styles.actionItem} onPress={onPress} activeOpacity={0.75}>
-    <View style={styles.actionIconWrapper}>{icon}</View>
-    <Typography variant="caption" align="center" style={styles.actionTitle}>
-      {title}
-    </Typography>
-  </TouchableOpacity>
-);
-
-
-const LeakItem = ({ title, amount, count }: { title: string; amount: string; count: string }) => (
-  <View style={styles.leakItemRow}>
-    <View>
-      <Typography variant="bodyMedium">{title}</Typography>
-      <Typography variant="caption" color={COLORS.textSecondary}>{count}</Typography>
-    </View>
-    <Typography variant="financial" color={COLORS.error}>
-      {amount}
-    </Typography>
-  </View>
-);
 
 const styles = StyleSheet.create({
   container: {
@@ -474,317 +342,68 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bodySemiBold,
     fontSize: 12,
   },
-  heroCard: {
-    marginBottom: SPACING.xl,
+  errorCard: {
+    padding: 20,
+    alignItems: 'flex-start',
+    marginBottom: SPACING.md,
   },
-  heroTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
+  errorSub: {
+    marginTop: 4,
+    marginBottom: 14,
   },
-  heroLabel: {
-    fontSize: 13,
-  },
-  bankStatusPill: {
+  retryButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#34D399',
-  },
-  bankStatusText: {
-    color: '#D1D5DB',
-    fontSize: 11,
-    fontFamily: FONTS.bodyMedium,
-  },
-  amountRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 18,
-  },
-  heroAmount: {
-    fontFamily: 'Inter_700Bold',
-    fontSize: 36,
-    lineHeight: 42,
-  },
-  trendBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(22, 163, 74, 0.16)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    marginLeft: 12,
-  },
-  trendText: {
-    marginLeft: 4,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  heroAverageNote: {
-    color: 'rgba(255, 255, 255, 0.62)',
-    marginTop: 12,
-    lineHeight: 16,
-  },
-  heroMetricsGrid: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.12)',
-    paddingTop: 18,
-    paddingBottom: 4,
-    marginTop: 2,
-  },
-  heroMetricCol: {
-    flex: 1,
-    justifyContent: 'flex-start',
-  },
-  heroMetricColCenter: {
-    paddingHorizontal: 6,
-    alignItems: 'flex-start',
-  },
-  heroMetricColRight: {
-    flex: 1.18,
-    alignItems: 'flex-end',
-  },
-  metricLabelContainer: {
-    minHeight: 28,
-    justifyContent: 'flex-end',
-    marginBottom: 4,
-  },
-  metricLabelContainerRight: {
-    alignItems: 'flex-end',
-  },
-  metricLabel: {
-    fontSize: 11,
-    fontFamily: FONTS.bodyMedium,
-    color: 'rgba(255, 255, 255, 0.65)',
-    lineHeight: 14,
-  },
-  metricLabelRight: {
-    textAlign: 'right',
-  },
-  metricValue: {
-    fontSize: 16.5,
-    lineHeight: 22,
-    fontFamily: FONTS.bodyBold,
-  },
-  metricValueRight: {
-    textAlign: 'right',
-  },
-  quickActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: SPACING.xl,
-  },
-  actionItem: {
-    alignItems: 'center',
-    width: 74,
-  },
-  actionIconWrapper: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  actionTitle: {
-    lineHeight: 16,
-    fontSize: 12,
-  },
-  insightCard: {
-    backgroundColor: '#FCFAF5',
-    borderWidth: 1,
-    borderColor: 'rgba(214, 169, 40, 0.3)',
-    borderRadius: SIZES.cardRadius,
-    padding: 20,
-    marginBottom: SPACING.xl,
-  },
-  insightHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  insightTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  insightTagText: {
-    fontFamily: FONTS.bodyBold,
-    fontSize: 10,
-    color: '#927014',
-    letterSpacing: 0.8,
-  },
-  insightHeadline: {
-    fontSize: 16,
-    marginBottom: 4,
-  },
-  insightDetail: {
-    fontSize: 13.5,
-    lineHeight: 19,
-  },
-  sectionCard: {
-    marginBottom: SPACING.xl,
-  },
-  sectionTitle: {
-    marginBottom: SPACING.base,
-  },
-  obligationCard: {
-    paddingHorizontal: 22,
-    paddingVertical: 22,
-    marginBottom: SPACING.xl,
-  },
-  obligationHeadingBlock: {
-    marginBottom: 20,
-  },
-  obligationTitle: {
-    fontSize: 20,
-    lineHeight: 26,
-    fontFamily: FONTS.bodySemiBold,
-    color: COLORS.primary,
-  },
-  obligationSubtitle: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontFamily: FONTS.bodyMedium,
-    color: COLORS.textSecondary,
-    marginTop: 4,
-  },
-  obligationList: {
-    gap: 0,
-  },
-  obligationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 80,
-    paddingVertical: 12,
-  },
-  calendarIconWrapper: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-    justifyContent: 'center',
-    alignItems: 'center',
-    flexShrink: 0,
-  },
-  obligationInfo: {
-    flex: 1,
-    justifyContent: 'center',
-    marginLeft: 14,
-    marginRight: 12,
-  },
-  obligationBillName: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontFamily: FONTS.bodySemiBold,
-    color: COLORS.primary,
-  },
-  obligationMeta: {
-    fontSize: 13,
-    lineHeight: 18,
-    color: COLORS.textSecondary,
-    marginTop: 3,
-  },
-  obligationAmountWrapper: {
-    flexShrink: 0,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  obligationAmount: {
-    fontSize: 16,
-    lineHeight: 22,
-    fontFamily: FONTS.bodyBold,
-    color: COLORS.primary,
-    textAlign: 'right',
-  },
-  obligationDivider: {
-    height: 1,
-    backgroundColor: COLORS.border,
-    opacity: 0.8,
-  },
-  leakHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: SPACING.base,
-  },
-  leakTotalBadge: {
-    backgroundColor: 'rgba(220, 38, 38, 0.08)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(220, 38, 38, 0.15)',
   },
-  leakList: {
-    gap: 12,
-    marginBottom: 16,
+  retryText: {
+    color: COLORS.white,
+    fontFamily: FONTS.bodySemiBold,
+    fontSize: 13,
   },
-  leakItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 4,
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(17, 24, 39, 0.5)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
   },
-  leakFooterBox: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingTop: 12,
-  },
-  fiSectionWrap: {
-    marginBottom: 16,
-  },
-  fiSectionTitle: {
-    fontSize: 16,
-    fontFamily: FONTS.bodyBold,
-    color: COLORS.primary,
-    marginBottom: 8,
-  },
-  fiCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  modalCard: {
     backgroundColor: COLORS.surface,
     borderRadius: SIZES.radius,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    padding: 20,
   },
-  fiIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: COLORS.primary,
+  modalTitle: {
+    marginBottom: 8,
+  },
+  modalBody: {
+    lineHeight: 20,
+    marginBottom: 14,
+  },
+  breakdownBox: {
+    backgroundColor: COLORS.background,
+    borderRadius: 10,
+    padding: 12,
+    gap: 8,
+    marginBottom: 16,
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 14,
   },
-  fiContent: {
-    flex: 1,
+  modalCloseBtn: {
+    backgroundColor: COLORS.primary,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: 'center',
   },
-  fiCardTitle: {
-    fontSize: 15,
-    fontFamily: FONTS.bodyBold,
-    color: COLORS.primary,
-    marginBottom: 2,
+  modalCloseText: {
+    color: COLORS.white,
+    fontFamily: FONTS.bodySemiBold,
+    fontSize: 14,
   },
 });
