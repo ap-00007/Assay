@@ -183,9 +183,11 @@ class GroqLLMProvider:
                 "verified_facts": verified_facts,
             }
 
-        return await self.fallback.explain_affordability(
+        fallback_res = await self.fallback.explain_affordability(
             question=question,
             current_balance=current_balance,
             projected_buffer=projected_buffer,
             item_cost=item_cost,
         )
+        fallback_res.setdefault("analysis", {})["shortfall"] = shortfall
+        return fallback_res

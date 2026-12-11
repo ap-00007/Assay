@@ -19,6 +19,7 @@ from app.models.transaction import Transaction
 from app.models.forecast_settings import ForecastSettings
 from app.schemas.forecast import ForecastSettingsIn
 from app.services.financial_intelligence.ledger import (
+    _request_user_id,
     get_ledger_transactions,
     get_user_profile,
 )
@@ -63,15 +64,16 @@ def get_user_forecast_settings(
     transactions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Retrieve saved forecast settings for user, or defaults derived from the ledger."""
+    effective_user_id = user_id or _request_user_id.get()
     query = db.query(ForecastSettings)
-    if user_id:
-        record = query.filter(ForecastSettings.user_id == user_id).first()
+    if effective_user_id:
+        record = query.filter(ForecastSettings.user_id == effective_user_id).first()
     else:
         record = query.first()
 
-    profile = get_user_profile(user_id=user_id)
+    profile = get_user_profile(user_id=effective_user_id)
     if transactions is None:
-        transactions = get_ledger_transactions(user_id=user_id, historical_only=True)
+        transactions = get_ledger_transactions(user_id=effective_user_id, historical_only=True)
     derived_reserve = derive_reserve_from_data(profile, transactions)
 
     if record:
@@ -109,15 +111,16 @@ def save_user_forecast_settings(
     user_id: str | None = None,
 ) -> dict[str, Any]:
     """Persist or update forecast preferences for user."""
+    effective_user_id = user_id or _request_user_id.get()
     query = db.query(ForecastSettings)
-    if user_id:
-        record = query.filter(ForecastSettings.user_id == user_id).first()
+    if effective_user_id:
+        record = query.filter(ForecastSettings.user_id == effective_user_id).first()
     else:
         record = query.first()
 
     if not record:
         record = ForecastSettings(
-            user_id=user_id,
+            user_id=effective_user_id,
             horizon_months=payload.horizon_months,
             minimum_reserve=payload.minimum_reserve,
             include_income=payload.include_income,
@@ -163,10 +166,15 @@ def get_merged_transactions(
     Rows dated after today are omitted. Repeated saves of the same payment
     (same day, merchant, amount, type, and category) are kept once.
     """
-    scope_user = user_id or DEMO_USER_ID
+    scope_user = user_id or _request_user_id.get() or DEMO_USER_ID
+    tx_filter = (
+        (Transaction.user_id == scope_user) | (Transaction.user_id.is_(None))
+        if scope_user == DEMO_USER_ID
+        else (Transaction.user_id == scope_user)
+    )
     db_transactions = (
         db.query(Transaction)
-        .filter((Transaction.user_id == scope_user) | (Transaction.user_id.is_(None)))
+        .filter(tx_filter)
         .all()
     )
     converted_db_txs: list[dict[str, Any]] = []
@@ -230,13 +238,16 @@ def get_unified_financial_data(
     # The app calls these endpoints without a user id. Scope that case to the
     # signed-in demo user so other users' rows (including test fixtures) cannot
     # change the forecast. Receipts saved before a user id existed stay included.
-    scope_user = user_id or DEMO_USER_ID
+    scope_user = user_id or _request_user_id.get() or DEMO_USER_ID
 
     # 1. Accounts
     acc_query = db.query(Account).filter(Account.status != "disconnected")
-    acc_query = acc_query.filter(
+    acc_filter = (
         (Account.user_id == scope_user) | (Account.user_id.is_(None))
+        if scope_user == DEMO_USER_ID
+        else (Account.user_id == scope_user)
     )
+    acc_query = acc_query.filter(acc_filter)
     accounts = acc_query.all()
 
     last_synced_at = None

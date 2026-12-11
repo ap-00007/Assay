@@ -668,15 +668,22 @@ export type CopilotInsightItem = {
   action_label?: string;
 };
 
+import { processOnDeviceQuery } from './offlineCopilot';
+
 export async function queryCopilot(
   question: string,
   context?: Record<string, any>,
 ): Promise<CopilotQueryResponse> {
-  const { data } = await api.post<CopilotQueryResponse>(endpoints.copilot.query, {
-    question,
-    context,
-  });
-  return data;
+  try {
+    const { data } = await api.post<CopilotQueryResponse>(endpoints.copilot.query, {
+      question,
+      context,
+    });
+    return data;
+  } catch (error) {
+    // If backend network or cloud LLM fails, seamlessly compute on-device
+    return await processOnDeviceQuery(question);
+  }
 }
 
 export async function fetchCopilotInsights(): Promise<CopilotInsightItem[]> {

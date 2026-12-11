@@ -1467,11 +1467,12 @@ def calculate_affordability(
     purchase_amount: float,
     purchase_date: str,
     expense_type: str = "onetime",
+    recurring_frequency: str = "monthly",
     profile: dict[str, Any] | None = None,
     opening_balance: float | None = None,
     minimum_reserve: float | None = None,
 ) -> dict[str, Any]:
-    """Evaluate whether an upfront purchase is feasible against projected cash and near-term obligations."""
+    """Evaluate whether an upfront or recurring purchase is feasible against projected cash and near-term obligations."""
     profile = profile or {}
     run_rate = _baseline_run_rate(transactions)
     min_reserve = float(
@@ -1480,13 +1481,45 @@ def calculate_affordability(
     )
     current_cash = float(opening_balance if opening_balance is not None else run_rate["opening"])
 
-    # Upcoming obligations before payday (EMI + essential bills)
-    emi = run_rate["emi"] if run_rate["emi"] > 0 else float(profile.get("monthly_emi") or 0.0)
-    upcoming_bills = _money(emi + run_rate["essential"] * 0.5)  # typically ~half-month obligations due before payday
+    # Compute days until target purchase_date so Today / Weekend / End of Month / Next Month differ meaningfully
+    days_until = 0
+    try:
+        target_d = date.fromisoformat(str(purchase_date)[:10])
+        days_until = max(0, (target_d - date.today()).days)
+    except ValueError:
+        days_until = 0
 
-    post_purchase = _money(current_cash - purchase_amount)
+    emi = run_rate["emi"] if run_rate["emi"] > 0 else float(profile.get("monthly_emi") or 0.0)
+    monthly_inc = run_rate["income"] if run_rate["income"] > 0 else float(profile.get("base_monthly_income") or 0.0)
+
+    if days_until >= 25:
+        # Next month: one salary cycle lands before purchase, plus full upcoming cycle bills
+        projected_cash_at_purchase = _money(current_cash + monthly_inc)
+        upcoming_bills = _money(emi + run_rate["essential"] * 0.5)
+    elif days_until >= 12:
+        # End of month: fewer pre-payday essential bills remain
+        projected_cash_at_purchase = current_cash
+        upcoming_bills = _money(emi * 0.5 + run_rate["essential"] * 0.25)
+    elif days_until >= 2:
+        # This weekend: ~90% of pre-payday bills remain
+        projected_cash_at_purchase = current_cash
+        upcoming_bills = _money((emi + run_rate["essential"] * 0.5) * 0.9)
+    else:
+        projected_cash_at_purchase = current_cash
+        upcoming_bills = _money(emi + run_rate["essential"] * 0.5)
+
+    post_purchase = _money(projected_cash_at_purchase - purchase_amount)
     trough_before_payday = _money(post_purchase - upcoming_bills)
     headroom = _money(trough_before_payday - min_reserve)
+
+    # For recurring commitments, check ongoing monthly surplus sustainability
+    monthly_recurring_cost = (
+        _money(purchase_amount / 3.0) if (expense_type == "recurring" and recurring_frequency == "quarterly")
+        else _money(purchase_amount)
+    )
+    monthly_outflow = run_rate["essential"] + run_rate["discretionary"] + emi
+    monthly_surplus = _money(monthly_inc - monthly_outflow)
+    recurring_unsustainable = expense_type == "recurring" and monthly_surplus < monthly_recurring_cost
 
     conflicting = [
         {"name": "Contractual EMIs & Loans", "amount": _money(emi), "due": "Before Payday"},
@@ -1497,23 +1530,35 @@ def calculate_affordability(
         verdict = "shortfall"
         headline = "Cash Deficit Warning"
         explanation = (
-            f"You have ₹{current_cash:,.0f} today, but purchasing upfront will drop your cash to "
-            f"₹{trough_before_payday:,.0f} before your next payday, triggering a cash shortfall."
+            f"You have ₹{current_cash:,.0f} today, but purchasing on {purchase_date} drops your projected cash to "
+            f"₹{trough_before_payday:,.0f} after upcoming bills, triggering a cash shortfall."
         )
-    elif headroom < 0:
+    elif headroom < 0 or recurring_unsustainable:
         verdict = "caution"
-        headline = "Safety Buffer Breached"
-        explanation = (
-            f"You can cover Monthly Spending & Bills, but this purchase drops Expected Cash to "
-            f"₹{trough_before_payday:,.0f}, below your Safety Buffer of ₹{min_reserve:,.0f}."
-        )
+        headline = "Recurring Cash-Flow Strain" if recurring_unsustainable and headroom >= 0 else "Safety Buffer Breached"
+        if recurring_unsustainable and headroom >= 0:
+            explanation = (
+                f"Your current cash covers the first payment, but ₹{monthly_recurring_cost:,.0f}/mo exceeds your "
+                f"estimated monthly surplus of ₹{monthly_surplus:,.0f}/mo, which can erode your ₹{min_reserve:,.0f} Safety Buffer over time."
+            )
+        else:
+            explanation = (
+                f"You can cover Monthly Spending & Bills, but this purchase drops Expected Cash to "
+                f"₹{trough_before_payday:,.0f}, below your Safety Buffer of ₹{min_reserve:,.0f}."
+            )
     else:
         verdict = "affordable"
-        headline = "Purchase is Affordable"
-        explanation = (
-            f"Expected Cash stays above your Safety Buffer of ₹{min_reserve:,.0f}, "
-            f"with Money Above Buffer of ₹{headroom:,.0f} after Monthly Spending & Bills."
-        )
+        headline = "Recurring Expense is Sustainable" if expense_type == "recurring" else "Purchase is Affordable"
+        if expense_type == "recurring":
+            explanation = (
+                f"Sustainable: ₹{monthly_recurring_cost:,.0f}/mo fits within your ₹{monthly_surplus:,.0f}/mo surplus "
+                f"and keeps Money Above Buffer at ₹{headroom:,.0f} over your ₹{min_reserve:,.0f} Safety Buffer."
+            )
+        else:
+            explanation = (
+                f"Expected Cash stays above your Safety Buffer of ₹{min_reserve:,.0f}, "
+                f"with Money Above Buffer of ₹{headroom:,.0f} after Monthly Spending & Bills."
+            )
 
     # Tailored alternatives
     emi_monthly = _money(purchase_amount / 3.0)
@@ -1611,6 +1656,12 @@ def get_upcoming_obligations_projection(
         days = sorted(entry["days"]) or [1]
         due_day = days[len(days) // 2]
         first_due = date(next_year, next_month, min(due_day, monthrange(next_year, next_month)[1]))
+        # Roll forward active recurring commitments into the upcoming cycle when ledger data ends in an earlier year
+        guard = 0
+        while first_due < today and guard < 48:
+            next_year, next_month = (next_year + 1, 1) if next_month == 12 else (next_year, next_month + 1)
+            first_due = date(next_year, next_month, min(due_day, monthrange(next_year, next_month)[1]))
+            guard += 1
         if first_due < today:
             continue
         amount = sum(recent.values()) / len(recent)

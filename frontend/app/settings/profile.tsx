@@ -17,16 +17,29 @@ import {
 } from 'lucide-react-native';
 import { MerchantLogo } from '../../components/ui/MerchantLogo';
 import { ProfileAvatar } from '../../components/profile/ProfileAvatar';
+import { getActiveUser, updateActiveUser } from '../../services/auth';
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const [name, setName] = useState('Ashish Panda');
-  const [email, setEmail] = useState('ashishpanda@email.com');
-  const [phone, setPhone] = useState('+91 98765 43210');
-  const [pan, setPan] = useState('ABCDE1234F');
+  const [name, setName] = useState('Rajesh Nair');
+  const [email, setEmail] = useState('rajesh.nair@assay.demo');
+  const [phone, setPhone] = useState('+91 98450 11203');
+  const [pan, setPan] = useState('ABCPN3412K');
   const [isSaved, setIsSaved] = useState(false);
 
-  const handleSave = () => {
+  React.useEffect(() => {
+    getActiveUser().then((u) => {
+      if (u) {
+        if (u.name) setName(u.name);
+        if (u.email) setEmail(u.email);
+        if (u.phone) setPhone(u.phone);
+        if (u.pan) setPan(u.pan);
+      }
+    });
+  }, []);
+
+  const handleSave = async () => {
+    await updateActiveUser({ name, email, phone, pan });
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);
     Alert.alert('Profile Updated', 'Your identity and Account Aggregator details have been saved.');
@@ -59,7 +72,7 @@ export default function ProfileScreen() {
       >
         {/* Avatar Card */}
         <View style={styles.avatarSection}>
-          <ProfileAvatar size={84} seed={name || 'Ashish'} editable />
+          <ProfileAvatar size={84} seed={`${name}|${email}`} editable />
           <Typography variant="h3" style={{ marginTop: 12 }}>
             {name}
           </Typography>

@@ -47,8 +47,8 @@ class Settings(BaseSettings):
     # Personal-finance ledger (data/synthetic_finance/transactions.csv) is the API's
     # base data source. Set false for a clean slate (manual / bank data only).
     SYNTHETIC_LEDGER_ENABLED: bool = True
-    SYNTHETIC_DATA_DIR: str = "data/synthetic_finance"
-    SYNTHETIC_USER_ID: str = ""  # empty => auto-pick a stable_income user
+    SYNTHETIC_DATA_DIR: str = "data/kaggle_combined"
+    SYNTHETIC_USER_ID: str = "U00003"
     SYNTHETIC_SEED: int = 42
     SYNTHETIC_BOOTSTRAP_USERS: int = 0  # >0 only regenerates when enabled and CSVs missing
     SYNTHETIC_START_MONTH: str = "2023-01"

@@ -5,6 +5,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Typography } from '../../components/Typography';
 import { MerchantLogo } from '../../components/ui/MerchantLogo';
 import { COLORS, SIZES } from '../../constants/theme';
+import { getActiveUser } from '../../services/auth';
+import { TransactionService } from '../../services/transactions';
 import {
   ChevronLeft,
   Share2,
@@ -53,19 +55,58 @@ export default function TransactionDetailScreen() {
 
   const fallback = (params.id && KNOWN_TRANSACTIONS[params.id]) || KNOWN_TRANSACTIONS['1'];
 
-  const name = params.name || fallback.name;
-  const merchantKey = params.merchantKey || fallback.merchantKey;
-  const amount = params.amount || fallback.amount;
-  const time = params.time ? `${params.time}` : fallback.time;
-  const method = params.method || fallback.method;
-  const category = params.category || fallback.category;
-  const initialNotes = params.notes || fallback.notes;
+  const [txData, setTxData] = useState({
+    name: params.name || fallback.name,
+    merchantKey: params.merchantKey || fallback.merchantKey,
+    amount: params.amount || fallback.amount,
+    time: params.time ? `${params.time}` : fallback.time,
+    method: params.method || fallback.method,
+    category: params.category || fallback.category,
+    notes: params.notes || fallback.notes,
+  });
+  const [userUpiId, setUserUpiId] = useState('rajesh.nair@oksbi');
 
   const [copied, setCopied] = useState(false);
-  const [notes, setNotes] = useState(initialNotes);
+  const [notes, setNotes] = useState(txData.notes);
   const [receiptVisible, setReceiptVisible] = useState(false);
 
-  const txId = `T240626${(params.id || '942331145').replace(/[^0-9]/g, '') || '0942331145'}`;
+  React.useEffect(() => {
+    getActiveUser().then((u) => {
+      if (u?.email || u?.name) {
+        const localPart = (u.email ? u.email.split('@')[0] : u.name.toLowerCase().replace(/\s+/g, '.')).replace(/[^a-z0-9._]/gi, '');
+        const handles = ['oksbi', 'okicici', 'okaxis', 'okhdfcbank'];
+        const idx = localPart.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % handles.length;
+        setUserUpiId(`${localPart}@${handles[idx]}`);
+      }
+    });
+
+    if (params.id && !KNOWN_TRANSACTIONS[params.id]) {
+      TransactionService.fetchTransactionById(params.id)
+        .then((tx) => {
+          if (!tx) return;
+          const isCredit = tx.type === 'credit';
+          const formattedAmt = `${isCredit ? '+' : ''}₹${Math.abs(tx.amount).toLocaleString('en-IN')}`;
+          const merchant = tx.merchant_name || tx.description || tx.category;
+          const txNotes = tx.description && tx.description !== merchant ? tx.description : `${tx.category} via ${tx.payment_method}`;
+          setTxData({
+            name: merchant,
+            merchantKey: merchant.toLowerCase(),
+            amount: formattedAmt,
+            time: tx.transaction_date,
+            method: tx.payment_method || 'UPI',
+            category: tx.category || 'Other',
+            notes: txNotes,
+          });
+          setNotes(txNotes);
+        })
+        .catch(() => {});
+    }
+  }, [params.id]);
+
+  const { name, merchantKey, amount, time, method, category } = txData;
+  const txId = params.id && !KNOWN_TRANSACTIONS[params.id]
+    ? params.id
+    : `T240626${(params.id || '942331145').replace(/[^0-9]/g, '') || '0942331145'}`;
 
   const handleShare = async () => {
     try {
@@ -174,10 +215,10 @@ export default function TransactionDetailScreen() {
 
           <View style={styles.detailRow}>
             <Typography variant="secondary" color={COLORS.textSecondary}>
-              UPI ID
+              {method.toUpperCase() === 'UPI' ? 'UPI ID' : 'Payment Account'}
             </Typography>
             <Typography variant="bodyBold" color={COLORS.text}>
-              ashish@oksbi
+              {method.toUpperCase() === 'UPI' ? userUpiId : `${method} • ${userUpiId.split('@')[0]}`}
             </Typography>
           </View>
           <View style={styles.divider} />

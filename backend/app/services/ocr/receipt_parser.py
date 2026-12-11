@@ -238,6 +238,42 @@ class ReceiptParser:
     def __init__(self):
         pass
 
+    @staticmethod
+    def _merge_rows_by_y(ocr_elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Cluster OCR boxes that share the same horizontal row so split labels/amounts merge."""
+        if not ocr_elements or not all(isinstance(el.get("bounding_box"), list) and len(el["bounding_box"]) >= 4 for el in ocr_elements):
+            return ocr_elements
+
+        def _center_y_and_x(el: Dict[str, Any]) -> tuple[float, float, float]:
+            pts = el["bounding_box"]
+            ys = [p[1] for p in pts]
+            xs = [p[0] for p in pts]
+            return (sum(ys) / len(ys), min(xs), max(ys) - min(ys))
+
+        indexed = [(el, *_center_y_and_x(el)) for el in ocr_elements if el.get("text", "").strip()]
+        indexed.sort(key=lambda item: item[1])
+
+        rows: List[List[Tuple[Dict[str, Any], float, float, float]]] = []
+        for item in indexed:
+            _, cy, _, h = item
+            tol = max(12.0, h * 0.55)
+            if rows and abs(cy - rows[-1][0][1]) <= tol:
+                rows[-1].append(item)
+            else:
+                rows.append([item])
+
+        merged: List[Dict[str, Any]] = []
+        for row in rows:
+            row.sort(key=lambda item: item[2])
+            text = " ".join(item[0]["text"].strip() for item in row)
+            avg_conf = sum(float(item[0].get("confidence", 0.8)) for item in row) / len(row)
+            merged.append({
+                "text": text,
+                "confidence": avg_conf,
+                "bounding_box": row[0][0]["bounding_box"],
+            })
+        return merged
+
     def parse(self, ocr_elements: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Parses OCR elements into a structured receipt dictionary with field confidences.
@@ -268,6 +304,7 @@ class ReceiptParser:
                 "overall_confidence": 0.0,
             }
 
+        ocr_elements = self._merge_rows_by_y(ocr_elements)
         raw_lines = [el["text"] for el in ocr_elements if el.get("text")]
         raw_text = "\n".join(raw_lines)
 
@@ -353,13 +390,31 @@ class ReceiptParser:
         if not candidates:
             return None, 0.0
 
+        # Check for explicit "Paid to <Merchant>" (common on UPI screenshots, even when split across boxes)
+        for idx, el in enumerate(ocr_elements[:12]):
+            text = el.get("text", "").strip()
+            m_paid = re.match(r"^(?:paid\s+to|sent\s+to|to)\s+(.+)$", text, re.IGNORECASE)
+            if m_paid:
+                cand = re.sub(r"^[#*~\-_:\s]+|[#*~\-_:\s]+$", "", m_paid.group(1)).strip()
+                if len(cand) >= 2 and "@" not in cand:
+                    return cand, max(0.75, min(0.98, el.get("confidence", 0.85)))
+            if text.lower() in {"paid", "paid to", "sent to"} and idx + 1 < len(ocr_elements):
+                nxt = ocr_elements[idx + 1].get("text", "").strip()
+                nxt = re.sub(r"^(?:to)\s+", "", nxt, flags=re.IGNORECASE).strip()
+                if len(nxt) >= 2 and "@" not in nxt and not re.search(r"[₹\d]", nxt):
+                    return nxt, max(0.75, min(0.98, ocr_elements[idx + 1].get("confidence", 0.85)))
+
+        upi_app_headers = {"google pay", "gpay", "phonepe", "paytm", "bhim", "bhim upi", "amazon pay", "paid", "completed"}
+
         for el in candidates:
             text = el.get("text", "").strip()
             if not text or len(text) < 3:
                 continue
 
-            # Check if line matches ignore patterns
+            # Check if line matches ignore patterns or UPI app names
             lower_text = text.lower()
+            if lower_text in upi_app_headers:
+                continue
             if any(re.search(pat, lower_text) for pat in HEADER_IGNORE_PATTERNS):
                 continue
 
@@ -449,20 +504,48 @@ class ReceiptParser:
                     if re.search(r"\b(?:total\s*tax|tax\s*total|total\s*(?:c|s|i)?gst|(?:c|s|i)?gst\s*total)\b", lower_text):
                         continue
                     amt = clean_amount_string(text)
-                    if amt is None and idx + 1 < len(ocr_elements):
-                        amt = clean_amount_string(ocr_elements[idx + 1]["text"])
+                    if amt is None:
+                        for offset in (1, 2):
+                            if idx + offset < len(ocr_elements):
+                                amt = clean_amount_string(ocr_elements[idx + offset]["text"])
+                                if amt is not None:
+                                    break
                     if amt is not None:
-                        # If we already found a total, prioritize the one matching grand total or later in the receipt
-                        total_val = amt
-                        total_conf = max(base_weight, conf)
+                        # Prioritize higher-weight total labels (e.g. NET PAYABLE over generic AMOUNT)
+                        if total_val is None or base_weight >= total_conf:
+                            total_val = amt
+                            total_conf = max(base_weight, conf)
                         break
 
-        # If total_val is still not found, check if last prominent numerical value near bottom represents total
+        # If total_val is still not found, check currency-prefixed amounts (e.g. ₹349, Rs. 349) first,
+        # skipping change/tendered/masked-account/UPI-ID lines.
+        ignore_fallback = re.compile(
+            r"(?:\*{2,}\d+|\b(?:change|tendered|cash\s*tendered|round\s*off|upi\s*(?:id|ref|transaction)|txn|order\s*id|bill\s*no|invoice)\b)",
+            re.IGNORECASE,
+        )
         if total_val is None:
-            # Look in the bottom 40% of elements for currency amounts
-            bottom_slice = ocr_elements[max(0, int(len(ocr_elements) * 0.5)):]
-            for el in reversed(bottom_slice):
-                amt = clean_amount_string(el.get("text", ""))
+            for el in ocr_elements:
+                txt = el.get("text", "").strip()
+                if ignore_fallback.search(txt):
+                    continue
+                if re.search(r"(?:₹|rs\.?|inr)\s*[\d,]+", txt, re.IGNORECASE):
+                    amt = clean_amount_string(txt)
+                    if amt is not None and amt > 0:
+                        total_val = amt
+                        total_conf = max(0.75, el.get("confidence", 0.75))
+                        break
+
+        # Last-resort fallback: bottom 50% excluding change/tendered/masked/time lines (check prev box too)
+        if total_val is None:
+            start_idx = max(0, int(len(ocr_elements) * 0.5))
+            for idx in range(len(ocr_elements) - 1, start_idx - 1, -1):
+                txt = ocr_elements[idx].get("text", "").strip()
+                prev_txt = ocr_elements[idx - 1].get("text", "").strip() if idx > 0 else ""
+                if ignore_fallback.search(txt) or ignore_fallback.search(prev_txt):
+                    continue
+                if re.search(r"\b(?:am|pm)\b", txt, re.IGNORECASE):
+                    continue
+                amt = clean_amount_string(txt)
                 if amt is not None and amt > 0:
                     total_val = amt
                     total_conf = 0.55  # Lower confidence because label was missing
