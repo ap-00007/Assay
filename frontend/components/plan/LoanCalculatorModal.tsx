@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   Modal,
@@ -47,6 +47,9 @@ export function LoanCalculatorModal({
   const [rateChangeMonthStr, setRateChangeMonthStr] = useState('');
 
   const [tableExpanded, setTableExpanded] = useState(false);
+  const [calcError, setCalcError] = useState<string | null>(null);
+  const scrollRef = useRef<any>(null);
+  const resultsYRef = useRef<number>(0);
 
   useEffect(() => {
     if (!visible) return;
@@ -168,6 +171,7 @@ export function LoanCalculatorModal({
           </View>
 
           <ScrollView
+            ref={scrollRef}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollBody}
@@ -342,9 +346,59 @@ export function LoanCalculatorModal({
               </View>
             </View>
 
+            {calcError ? (
+              <Typography variant="caption" color={COLORS.error} style={{ paddingHorizontal: 4 }}>
+                {calcError}
+              </Typography>
+            ) : null}
+
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity
+                style={styles.calcBtn}
+                activeOpacity={0.85}
+                onPress={() => {
+                  if (principal <= 0 || months <= 0) {
+                    setCalcError('Enter a valid Principal (> 0) and Tenure (> 0).');
+                    return;
+                  }
+                  setCalcError(null);
+                  scrollRef.current?.scrollTo({
+                    y: Math.max(0, resultsYRef.current - 12),
+                    animated: true,
+                  });
+                }}
+              >
+                <Typography variant="bodyBold" color={COLORS.white}>
+                  Calculate Repayment
+                </Typography>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.resetBtn}
+                activeOpacity={0.8}
+                onPress={() => {
+                  setCalcError(null);
+                  setExtraMonthlyStr('');
+                  setPrepayAmountStr('');
+                  setPrepayMonthStr('');
+                  setNewRateStr('');
+                  setRateChangeMonthStr('');
+                }}
+              >
+                <Typography variant="bodyBold" color={COLORS.primary}>
+                  Reset
+                </Typography>
+              </TouchableOpacity>
+            </View>
+
             {/* Live Outputs */}
             {comparison.base.months > 0 ? (
-              <>
+              <View
+                style={{ gap: SPACING.md }}
+                onLayout={(e) => {
+                  resultsYRef.current = e.nativeEvent.layout.y;
+                }}
+              >
                 <View style={styles.heroResultCard}>
                   <Typography variant="caption" color="#9CA3AF">
                     Monthly EMI
@@ -554,7 +608,7 @@ export function LoanCalculatorModal({
                     </View>
                   ) : null}
                 </View>
-              </>
+              </View>
             ) : (
               <View style={styles.sectionCard}>
                 <Typography variant="caption" color={COLORS.textSecondary} align="center">
@@ -658,6 +712,24 @@ const styles = StyleSheet.create({
   },
   unitBtnActive: {
     backgroundColor: COLORS.primary,
+  },
+  calcBtn: {
+    flex: 1,
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.smallRadius,
+    paddingVertical: SPACING.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resetBtn: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: SIZES.smallRadius,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   heroResultCard: {
     backgroundColor: COLORS.primary,
