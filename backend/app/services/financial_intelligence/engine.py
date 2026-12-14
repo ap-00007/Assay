@@ -399,6 +399,7 @@ def _project_plan_path(
     minimum_reserve: float,
     horizon: int,
     income_volatility: float,
+    monthly_factors: list[tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """Project month-by-month closing balances for one action plan."""
     periods: list[dict[str, Any]] = []
@@ -409,19 +410,25 @@ def _project_plan_path(
     violations: list[dict[str, Any]] = []
 
     for index in range(horizon):
-        period_essential = essential + (essential_shock if index == 0 else 0.0)
+        inc_factor, exp_factor = (
+            monthly_factors[index % len(monthly_factors)]
+            if monthly_factors
+            else (1.0, 1.0)
+        )
+        period_income = _money(income * inc_factor)
+        period_essential = _money(essential * exp_factor) + (essential_shock if index == 0 else 0.0)
         period_emi = emi
         period_extra = max(0.0, extra_debt)
-        period_disc = max(0.0, discretionary)
+        period_disc = max(0.0, _money(discretionary * exp_factor))
         planned_savings = max(0.0, savings)
 
         required = period_essential + period_emi
-        available_after_required = balance + income - required
+        available_after_required = balance + period_income - required
         # Hard constraint: mandatory obligations are always paid (may drive balance negative).
         cash_before_flex = _money(available_after_required - period_disc - period_extra)
         realized_savings = _money(min(planned_savings, max(0.0, cash_before_flex)))
         closing = _money(
-            balance + income - period_essential - period_disc - period_emi - period_extra - realized_savings
+            balance + period_income - period_essential - period_disc - period_emi - period_extra - realized_savings
         )
 
         reserve_violated = closing < minimum_reserve
@@ -473,7 +480,7 @@ def _project_plan_path(
             "period_index": index + 1,
             "period_label": f"M{index + 1}",
             "opening_balance": _money(balance),
-            "income": _money(income),
+            "income": period_income,
             "essential_expenses": _money(period_essential),
             "mandatory_debt": _money(period_emi),
             "additional_debt_repayment": _money(period_extra),
@@ -1173,6 +1180,31 @@ def build_cash_flow_forecast(
     eff_discretionary = run_rate["discretionary"] if include_discretionary else 0.0
     eff_emi = emi if (include_debt and include_obligations) else (emi if include_debt else 0.0)
 
+    # Derive seasonal/monthly variation ratios from the user's trailing observed months
+    monthly_factors: list[tuple[float, float]] | None = None
+    window_txs, _ = _trailing_window(transactions)
+    if window_txs:
+        by_m: dict[str, dict[str, float]] = {}
+        for tx in window_txs:
+            mk = str(tx.get("transaction_date", ""))[:7]
+            bucket = by_m.setdefault(mk, {"inc": 0.0, "exp": 0.0})
+            amt = float(tx.get("amount") or 0.0)
+            if tx.get("type") == "credit":
+                bucket["inc"] += amt
+            elif tx.get("type") == "debit" and not tx.get("is_internal_transfer"):
+                bucket["exp"] += amt
+        ordered = [by_m[k] for k in sorted(by_m)]
+        if len(ordered) >= 2:
+            avg_i = sum(m["inc"] for m in ordered) / len(ordered)
+            avg_e = sum(m["exp"] for m in ordered) / len(ordered)
+            monthly_factors = [
+                (
+                    max(0.75, min(1.25, (m["inc"] / avg_i) if avg_i > 0 else 1.0)),
+                    max(0.75, min(1.30, (m["exp"] / avg_e) if avg_e > 0 else 1.0)),
+                )
+                for m in ordered
+            ]
+
     path = _project_plan_path(
         opening=opening,
         income=eff_income,
@@ -1185,6 +1217,7 @@ def build_cash_flow_forecast(
         minimum_reserve=min_reserve,
         horizon=horizon_months,
         income_volatility=income_volatility,
+        monthly_factors=monthly_factors,
     )
 
     shortfall = _estimate_shortfall_risk(
@@ -1491,32 +1524,33 @@ def calculate_affordability(
 
     emi = run_rate["emi"] if run_rate["emi"] > 0 else float(profile.get("monthly_emi") or 0.0)
     monthly_inc = run_rate["income"] if run_rate["income"] > 0 else float(profile.get("base_monthly_income") or 0.0)
+    daily_burn = (run_rate["essential"] + run_rate["discretionary"]) / 30.0
 
     if days_until >= 25:
-        # Next month: one salary cycle lands before purchase, plus full upcoming cycle bills
-        projected_cash_at_purchase = _money(current_cash + monthly_inc)
+        # Next month: one salary cycle lands before purchase, offset by mid-month burn
+        projected_cash_at_purchase = _money(current_cash + monthly_inc - daily_burn * 15.0)
         upcoming_bills = _money(emi + run_rate["essential"] * 0.5)
     elif days_until >= 12:
-        # End of month: fewer pre-payday essential bills remain
-        projected_cash_at_purchase = current_cash
+        # End of month: ~15 days of daily burn spent, fewer pre-payday essential bills remain
+        projected_cash_at_purchase = _money(current_cash - daily_burn * days_until)
         upcoming_bills = _money(emi * 0.5 + run_rate["essential"] * 0.25)
     elif days_until >= 2:
-        # This weekend: ~90% of pre-payday bills remain
-        projected_cash_at_purchase = current_cash
+        # This weekend: ~3 days of daily burn spent, ~90% of pre-payday bills remain
+        projected_cash_at_purchase = _money(current_cash - daily_burn * days_until)
         upcoming_bills = _money((emi + run_rate["essential"] * 0.5) * 0.9)
     else:
         projected_cash_at_purchase = current_cash
         upcoming_bills = _money(emi + run_rate["essential"] * 0.5)
 
-    post_purchase = _money(projected_cash_at_purchase - purchase_amount)
-    trough_before_payday = _money(post_purchase - upcoming_bills)
-    headroom = _money(trough_before_payday - min_reserve)
-
-    # For recurring commitments, check ongoing monthly surplus sustainability
+    # For recurring commitments, reserve ongoing monthly commitment in trough and check surplus sustainability
     monthly_recurring_cost = (
         _money(purchase_amount / 3.0) if (expense_type == "recurring" and recurring_frequency == "quarterly")
-        else _money(purchase_amount)
+        else (_money(purchase_amount) if expense_type == "recurring" else 0.0)
     )
+    post_purchase = _money(projected_cash_at_purchase - purchase_amount)
+    trough_before_payday = _money(post_purchase - upcoming_bills - monthly_recurring_cost)
+    headroom = _money(trough_before_payday - min_reserve)
+
     monthly_outflow = run_rate["essential"] + run_rate["discretionary"] + emi
     monthly_surplus = _money(monthly_inc - monthly_outflow)
     recurring_unsustainable = expense_type == "recurring" and monthly_surplus < monthly_recurring_cost
@@ -1642,6 +1676,7 @@ def get_upcoming_obligations_projection(
     today = date.today()
     window_txs, _ = _trailing_window(transactions)
     window_months = {str(tx.get("transaction_date", ""))[:7] for tx in window_txs}
+    latest_ledger_ym = max(window_months) if window_months else ""
 
     obligations: list[dict[str, Any]] = []
     for key, entry in streams.items():
@@ -1650,18 +1685,23 @@ def get_upcoming_obligations_projection(
             continue
         last_month = max(recent)
         year, month = int(last_month[:4]), int(last_month[5:7])
-        # Next due is the month after this bill was last paid. A bill that
-        # stopped last year is not given a fresh due date.
+        # Next due is the month after this bill was last paid.
         next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
         days = sorted(entry["days"]) or [1]
         due_day = days[len(days) // 2]
         first_due = date(next_year, next_month, min(due_day, monthrange(next_year, next_month)[1]))
-        # Roll forward active recurring commitments into the upcoming cycle when ledger data ends in an earlier year
-        guard = 0
-        while first_due < today and guard < 48:
-            next_year, next_month = (next_year + 1, 1) if next_month == 12 else (next_year, next_month + 1)
-            first_due = date(next_year, next_month, min(due_day, monthrange(next_year, next_month)[1]))
-            guard += 1
+        # Roll forward active recurring commitments into the upcoming cycle when ledger data ends in an earlier year,
+        # but never resurrect lapsed bills that already stopped before the ledger's own latest month.
+        is_active_at_ledger_end = (
+            bool(latest_ledger_ym)
+            and ((int(latest_ledger_ym[:4]) - year) * 12 + (int(latest_ledger_ym[5:7]) - month)) <= 2
+        )
+        if first_due < today and is_active_at_ledger_end:
+            guard = 0
+            while first_due < today and guard < 48:
+                next_year, next_month = (next_year + 1, 1) if next_month == 12 else (next_year, next_month + 1)
+                first_due = date(next_year, next_month, min(due_day, monthrange(next_year, next_month)[1]))
+                guard += 1
         if first_due < today:
             continue
         amount = sum(recent.values()) / len(recent)
